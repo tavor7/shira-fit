@@ -81,8 +81,8 @@ mksession "$(lastsun 1)"; SP=$SX; past_reg "$A" "$SP" true; RP=$REG
 mksub "$A" "$(lastsun 2)" 2
 expect "first future covered" "true:" "$(cov "$R1")"; expect "second future covered" "true:" "$(cov "$R2")"
 expect "third is regular price" "false:allowance_exceeded" "$(cov "$R3")"
-expect "past session untouched" "none" "$(cov "$RP")"
-expect "no-op for history: Reports still price it" "t" "$(su -c "select not exists (select 1 from public.subscription_registration_coverage where registration_id='$RP')")"
+# Owner decision 2026-11-29: a session from the (past) start date that already took place is decided at creation too.
+expect "past session from the start date is covered" "true:" "$(cov "$RP")"
 
 echo "== Decision 3: an unpenalized no-show releases the allowance"
 mkuser athlete; A=$U; mksub "$A" "$TODAY" 2
