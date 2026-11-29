@@ -1673,7 +1673,13 @@ export default function ParticipantHistoryScreen({
             </FadeSlideIn>
           ) : item.kind === "charge" ? (
             <FadeSlideIn delay={Math.min(index, theme.motion.maxStaggerIndex) * 30}>
-              <SubscriptionChargeHistoryRowView charge={item.charge} isRTL={isRTL} language={language} t={t} />
+              <SubscriptionChargeHistoryRowView
+                charge={item.charge}
+                familyContext={familyContext}
+                isRTL={isRTL}
+                language={language}
+                t={t}
+              />
             </FadeSlideIn>
           ) : (
             <FadeSlideIn delay={Math.min(index, theme.motion.maxStaggerIndex) * 30}>

@@ -2,12 +2,15 @@ import { View, Text } from "react-native";
 import { parseMoney } from "../lib/participantHistoryHelpers";
 import { formatISODateWeekdayDayMonthYear } from "../lib/dateFormat";
 import type { SubscriptionChargeHistoryRow as SubscriptionCharge } from "../types/database";
+import { resolveFamilyMemberByPayee, type AthleteFamily } from "../lib/athleteFamilies";
 import type { LanguageCode } from "../i18n/translations";
 import { participantHistoryStyles as styles } from "../screens/participantHistoryStyles";
 import { displayMoney } from "../lib/displayFormat";
 
 type Props = {
   charge: SubscriptionCharge;
+  /** In a family report, names the member the charge is posted to. */
+  familyContext?: AthleteFamily | null;
   isRTL: boolean;
   language: LanguageCode;
   t: (key: string) => string;
@@ -27,7 +30,10 @@ const LABEL_KEY_BY_TYPE: Record<SubscriptionCharge["charge_type"], string> = {
 // Color semantics: a charge increases what's owed (amber, ▲), never green -- green is reserved for
 // actual cash received (see PaymentHistoryRow). A credit/reversal reduces what's owed (muted, ▽):
 // it isn't a payment either, since no cash moved.
-export function SubscriptionChargeHistoryRow({ charge, isRTL, language, t }: Props) {
+export function SubscriptionChargeHistoryRow({ charge, familyContext, isRTL, language, t }: Props) {
+  const assignedName = charge.payee_id
+    ? resolveFamilyMemberByPayee(familyContext, charge.payee_id, !!charge.payee_is_manual)?.name?.trim() || null
+    : null;
   const amt = parseMoney(charge.amount_ils) ?? 0;
   const isNegative = amt < 0;
   const amtTxt = displayMoney(Math.abs(amt));
@@ -64,6 +70,11 @@ export function SubscriptionChargeHistoryRow({ charge, isRTL, language, t }: Pro
         >
           {label}
         </Text>
+        {assignedName ? (
+          <Text style={[styles.sessionSubline, styles.sessionMemberName, isRTL && styles.rtlText]} numberOfLines={1}>
+            {t("families.assignedTo").replace("{name}", assignedName)}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
