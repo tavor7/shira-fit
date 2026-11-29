@@ -4,7 +4,8 @@ import { AccountBalanceChip, useAccountBalances } from "../components/AccountBal
 import { balanceKey } from "../lib/paymentReminders";
 import { View, Text, SectionList, Pressable, Platform, Linking } from "react-native";
 import { useLocalSearchParams, usePathname, useRouter, type Href } from "expo-router";
-import { ReportDateRangeControls } from "../components/ReportDateRangeControls";
+import { CollapsibleDateRangeCard } from "../components/CollapsibleDateRangeCard";
+import { AppIcon } from "../components/AppIcon";
 import { ListRowSkeleton } from "../components/ListRowSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { FadeSlideIn } from "../components/FadeSlideIn";
@@ -1408,39 +1409,71 @@ export default function ParticipantHistoryScreen({
               />
             ) : null}
             <View style={styles.filters}>
-              <ReportDateRangeControls
+              <CollapsibleDateRangeCard
                 start={start}
                 end={end}
                 onChange={({ start: s, end: e }) => {
                   setStart(s);
                   setEnd(e);
                 }}
+                label={t("accountPayments.dateRange")}
               />
-              <Pressable style={styles.pickerTouch} onPress={() => { setPickerQ(""); setPickerOpen(true); }}>
-                <Text style={athleteLabel ? styles.pickerText : styles.pickerPlaceholder}>
-                  {athleteLabel || (t("ui.participantHistory.chooseAnAthlete"))}
-                </Text>
-              </Pressable>
-              {athleteId ? (
-                <Pressable
-                  style={({ pressed }) => [styles.clearSel, pressed && { opacity: 0.9 }]}
-                  onPress={() => {
-                    setAthleteId("");
-                    setAthleteLabel("");
-                    setPhone("");
-                    setPayeeIsManual(false);
-                    setFamilyContext(null);
-                    setAthleteTiersByMember({});
-                    setRows([]);
-                    setAccountPayments([]);
-                    setCoveredRegistrationIds(new Set());
-        setSubscriptionCharges([]);
-                    setReportReady(false);
-                    setHasSearched(false);
-                  }}
-                >
-                  <Text style={styles.clearSelTxt}>{t("common.clearSelection")}</Text>
+              <View style={[styles.pickerRow, rtlRowFlip && styles.pickerRowRtl]}>
+                <Pressable style={styles.pickerField} onPress={() => { setPickerQ(""); setPickerOpen(true); }}>
+                  <Text style={[athleteLabel ? styles.pickerText : styles.pickerPlaceholder, isRTL && styles.rtlText]} numberOfLines={1}>
+                    {athleteLabel || (t("ui.participantHistory.chooseAnAthlete"))}
+                  </Text>
                 </Pressable>
+                {athleteId ? (
+                  <Pressable
+                    style={({ pressed }) => [styles.clearBtn, pressed && { opacity: 0.7 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={t("common.clearSelection")}
+                    onPress={() => {
+                      setAthleteId("");
+                      setAthleteLabel("");
+                      setPhone("");
+                      setPayeeIsManual(false);
+                      setFamilyContext(null);
+                      setAthleteTiersByMember({});
+                      setRows([]);
+                      setAccountPayments([]);
+                      setCoveredRegistrationIds(new Set());
+                      setSubscriptionCharges([]);
+                      setReportReady(false);
+                      setHasSearched(false);
+                    }}
+                  >
+                    <AppIcon name="close" size="md" color={theme.colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+              {familyContext && athleteId ? (
+                <View style={styles.familyScope} accessibilityRole="radiogroup" accessibilityLabel={t("families.reportScopeLabel")}>
+                  <Text style={[styles.familyScopeHead, isRTL && styles.rtlText]} numberOfLines={1}>
+                    {familyContext.name} · {pluralKey(t, "families.reportMeta", familyContext.members.length).replace("{n}", String(familyContext.members.length))}
+                  </Text>
+                  <View style={[styles.familyChips, rtlRowFlip && styles.familyChipsRtl]}>
+                    {[{ key: null as string | null, label: t("families.reportWholeFamily") }]
+                      .concat(familyContext.members.map((m) => ({ key: memberPayeeKey(m.kind, m.id), label: m.name?.trim() || "—" })))
+                      .map((opt) => {
+                        const selected = opt.key === null ? !scopedMember : scopedMember != null && memberPayeeKey(scopedMember.kind, scopedMember.id) === opt.key;
+                        return (
+                          <Pressable
+                            key={opt.key ?? "family"}
+                            onPress={() => setMemberScopeKey(opt.key)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: selected }}
+                            style={({ pressed }) => [styles.familyChip, selected && styles.familyChipOn, pressed && { opacity: 0.85 }]}
+                          >
+                            <Text style={[styles.familyChipTxt, selected && styles.familyChipTxtOn]} numberOfLines={1}>
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                  </View>
+                </View>
               ) : null}
             </View>
 
@@ -1451,93 +1484,6 @@ export default function ParticipantHistoryScreen({
                 refreshKey={accountPayments.reduce((sum, row) => sum + Number(row.amount_ils ?? 0), 0)}
                 style={styles.reminderCard}
               />
-            ) : null}
-            {familyContext && athleteId ? (
-              <View style={styles.familyBanner}>
-                <View style={styles.familyBannerHead}>
-                  <Text style={[styles.familyBannerTitle, isRTL && styles.rtlText]} numberOfLines={2}>
-                    {familyContext.name}
-                  </Text>
-                  <Text style={[styles.familyBannerMeta, isRTL && styles.rtlText]}>
-                    {pluralKey(t, "families.reportMeta", familyContext.members.length).replace("{n}", String(familyContext.members.length))}
-                  </Text>
-                </View>
-                <View
-                  style={styles.familyMembersPanel}
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={t("families.reportScopeLabel")}
-                >
-                  <Text style={[styles.familyMembersLabel, isRTL && styles.rtlText]}>
-                    {t("families.reportScopeLabel")}
-                  </Text>
-                  <Pressable
-                    onPress={() => setMemberScopeKey(null)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: !scopedMember }}
-                    style={({ pressed }) => [
-                      styles.familyMemberCard,
-                      styles.familyScopeOption,
-                      rtlRowFlip && styles.familyScopeOptionRtl,
-                      !scopedMember && styles.familyScopeOptionOn,
-                      pressed && { opacity: 0.9 },
-                    ]}
-                  >
-                    <View style={[styles.familyScopeDot, !scopedMember && styles.familyScopeDotOn]}>
-                      {!scopedMember ? <View style={styles.familyScopeDotInner} /> : null}
-                    </View>
-                    <Text style={[styles.familyMemberName, styles.familyScopeText, isRTL && styles.rtlText]} numberOfLines={1}>
-                      {t("families.reportWholeFamily")}
-                    </Text>
-                  </Pressable>
-                  {familyContext.members.map((m) => {
-                    const phone = (m.phone ?? "").trim();
-                    const key = memberPayeeKey(m.kind, m.id);
-                    const selected = scopedMember != null && memberPayeeKey(scopedMember.kind, scopedMember.id) === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => setMemberScopeKey(key)}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: selected }}
-                        style={({ pressed }) => [
-                          styles.familyMemberCard,
-                          styles.familyScopeOption,
-                          rtlRowFlip && styles.familyScopeOptionRtl,
-                          selected && styles.familyScopeOptionOn,
-                          pressed && { opacity: 0.9 },
-                        ]}
-                      >
-                        <View style={[styles.familyScopeDot, selected && styles.familyScopeDotOn]}>
-                          {selected ? <View style={styles.familyScopeDotInner} /> : null}
-                        </View>
-                        <View style={styles.familyScopeText}>
-                          <View style={[styles.familyMemberMain, rtlRowFlip && styles.familyMemberMainRtl]}>
-                            <Text style={[styles.familyMemberName, isRTL && styles.rtlText]} numberOfLines={1}>
-                              {m.name?.trim() || "—"}
-                            </Text>
-                            {m.kind === "manual" ? (
-                              <View style={styles.familyMemberBadge}>
-                                <Text style={styles.familyMemberBadgeTxt}>
-                                  {t("ui.participantHistory.quickAdd")}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-                          <Text
-                            style={[
-                              styles.familyMemberPhone,
-                              isRTL ? styles.familyMemberPhoneRtl : styles.ltrText,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {phone || "—"}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
             ) : null}
 
             {/* In the header, not the list's empty slot: the list keeps its athlete section header even with no rows. */}
