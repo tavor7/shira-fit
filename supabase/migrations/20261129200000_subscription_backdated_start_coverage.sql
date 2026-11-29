@@ -1,8 +1,8 @@
 -- A subscription created with a start date in the past never covered the sessions between that date and the day it was
 -- created: subscription_reconcile_week does not create coverage for a session that already ended, and creating a
 -- subscription only evaluated future bookings. Those sessions stayed at regular price although the month they fall in was
--- billed. Live cases: Yuval Fuchs (start 29 Oct, created that evening after the 18:00 session) and Dina gerzon (start
--- 25 Oct, created 26 Oct; her 28 Oct booking predates the 4 Nov fix for existing future bookings).
+-- billed. Two live subscriptions were affected: one created on its start date after that evening's session, one created
+-- the day after its start date (whose next booking also predates the 4 Nov fix for existing future bookings).
 --
 -- Owner decision (2026-11-29), narrowing the 2026-11-03 "never reaches back into history" rule for this one case: when a
 -- subscription starts (create, reactivate, start-date correction), the sessions from its start date that already took place
@@ -12,8 +12,8 @@
 -- reconciles still never create coverage for an ended session.
 --
 -- The one-time pass at the end applies this to existing subscriptions. Checked against production on 2026-11-29 it decides
--- exactly three sessions (Dina 25 Oct and 28 Oct, Yuval 29 Oct; all unpaid, inside their billed plan month) and changes
--- no existing coverage row; it aborts if it would change one.
+-- exactly three sessions (all unpaid, inside their billed plan month) and changes no existing coverage row; it aborts if it
+-- would change one.
 
 -- ---------------------------------------------------------------------------
 -- 1. subscription_reconcile_week: the production body (20261104120000) plus the backdated-start exception.
