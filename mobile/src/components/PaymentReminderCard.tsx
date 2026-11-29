@@ -21,6 +21,8 @@ import {
 import { AppText } from "./AppText";
 import { ActionButton } from "./ActionButton";
 import { PrimaryButton } from "./PrimaryButton";
+import { AnimatedChevron } from "./AnimatedChevron";
+import { AnimatedOptionExpand } from "./AnimatedOptionExpand";
 
 const STUDIO_TZ = "Asia/Jerusalem";
 
@@ -62,7 +64,10 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-/** The current balance, independent of any report dates, with the reminder action and history. Manager only. */
+/**
+ * The current balance, independent of any report dates, with the reminder action and history. Manager only. Collapsed to
+ * the balance itself so the report stays near the top; the reminder controls open on tap.
+ */
 export function PaymentReminderCard({ payeeId, payeeIsManual, refreshKey, style }: Props) {
   const { t, isRTL, language } = useI18n();
   const { profile } = useAuth();
@@ -74,6 +79,7 @@ export function PaymentReminderCard({ payeeId, payeeIsManual, refreshKey, style 
   const [confirm, setConfirm] = useState<{ seen: number; changed: boolean } | null>(null);
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [open, setOpen] = useState(false);
   const flip = rowFlipFor(isRTL);
 
   const load = useCallback(async () => {
@@ -175,177 +181,177 @@ export function PaymentReminderCard({ payeeId, payeeIsManual, refreshKey, style 
 
   return (
     <View style={[styles.card, style]} accessibilityLabel={t("paymentReminder.title")}>
-      <View style={[styles.head, flip && styles.rowReverse]}>
-        <AppText variant="label" isRTL={isRTL} style={styles.headTitle}>
-          {t("paymentReminder.title")}
-        </AppText>
-        <AppText variant="caption" muted isRTL={isRTL} style={styles.headChip}>
-          {t("paymentReminder.notDateFiltered")}
-        </AppText>
-      </View>
-
-      {status.is_family ? (
-        <AppText variant="caption" isRTL={isRTL} style={styles.familyBanner}>
-          {t("families.reportBanner")
-            .replace("{name}", status.family_name ?? "")
-            .replace("{n}", String(status.members.length))}
-        </AppText>
-      ) : null}
-
-      <View
-        style={[
-          styles.balanceBox,
-          state.balanceTone === "owe" && styles.balanceOwe,
-          state.balanceTone === "credit" && styles.balanceCredit,
-        ]}
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={({ pressed }) => [styles.summary, flip && styles.rowReverse, pressed && { opacity: 0.85 }]}
       >
-        <AppText variant="label" isRTL={isRTL} style={styles.balanceLabel}>
-          {balanceLabel}
-        </AppText>
-        <AppText variant="display" isRTL={isRTL} style={styles.balanceValue}>
+        <View style={styles.summaryCopy}>
+          <AppText variant="label" isRTL={isRTL} style={styles.headTitle}>
+            {t("paymentReminder.title")}
+          </AppText>
+          <AppText variant="caption" muted isRTL={isRTL} numberOfLines={1}>
+            {pending ? `${balanceLabel} · ${t("paymentReminder.alreadyPending")}` : balanceLabel}
+          </AppText>
+        </View>
+        <AppText
+          variant="headline"
+          style={[
+            styles.balanceValue,
+            state.balanceTone === "owe" && styles.balanceValueOwe,
+            state.balanceTone === "credit" && styles.balanceValueCredit,
+          ]}
+        >
           {status.balance == null
             ? t("paymentReminder.balanceUnavailable")
             : status.balance === 0
               ? t("billing.balanceEven")
               : displayMoney(Math.abs(status.balance))}
         </AppText>
-      </View>
-      <AppText variant="caption" muted isRTL={isRTL}>
-        {t("paymentReminder.balanceNote")}
-      </AppText>
+        <AnimatedChevron open={open} style={styles.chev} />
+      </Pressable>
 
-      {status.is_family && state.showAction ? (
-        <View style={styles.recipients} accessibilityRole="radiogroup" accessibilityLabel={t("paymentReminder.chooseRecipient")}>
-          <AppText variant="label" soft isRTL={isRTL}>
-            {t("paymentReminder.chooseRecipient")}
+      <AnimatedOptionExpand open={open}>
+        <View style={styles.body}>
+          <AppText variant="caption" muted isRTL={isRTL}>
+            {`${t("paymentReminder.notDateFiltered")} · ${t("paymentReminder.balanceNote")}`}
           </AppText>
-          {status.members.map((m) => {
-            const selectable = m.ineligible_reason == null && !pending;
-            const selected = recipientId === m.id;
-            const isPendingRecipient = pending?.recipient_id === m.id;
-            return (
-              <Pressable
-                key={`${m.kind}:${m.id}`}
-                disabled={!selectable}
-                onPress={() => setRecipientId(m.id)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected, disabled: !selectable }}
-                style={[
-                  styles.radio,
-                  flip && styles.rowReverse,
-                  selected && styles.radioOn,
-                  !selectable && !isPendingRecipient && styles.radioOff,
-                ]}
-              >
-                <View style={[styles.dot, selected && styles.dotOn]}>{selected ? <View style={styles.dotInner} /> : null}</View>
-                <AppText variant="body" isRTL={isRTL} style={styles.radioName}>
-                  {m.name}
-                </AppText>
-                <AppText variant="caption" muted style={styles.radioMeta}>
-                  {m.ineligible_reason === "no_login"
-                    ? t("paymentReminder.noLoginTag")
-                    : m.ineligible_reason
-                      ? t("paymentReminder.notEligibleTag")
-                      : isPendingRecipient
-                        ? t("paymentReminder.statusPending")
-                        : m.own_balance
-                          ? `${t("paymentReminder.ownBalance")} ${m.own_balance < 0 ? "−" : ""}${displayMoney(Math.abs(m.own_balance))}`
-                          : `${t("paymentReminder.ownBalance")} ${t("billing.balanceEven")}`}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
 
-      {state.notice ? (
-        <AppText variant="caption" isRTL={isRTL} style={styles.notice}>
-          {t(NOTICE_KEY[state.notice])}
-        </AppText>
-      ) : null}
-
-      {pending ? (
-        <AppText variant="caption" isRTL={isRTL} style={styles.noticeInfo}>
-          {t("paymentReminder.pendingNotice")
-            .replace("{name}", pending.recipient_name)
-            .replace("{when}", formatWhen(pending.sent_at, language))}
-        </AppText>
-      ) : null}
-
-      {state.showAction ? (
-        <PrimaryButton
-          label={t(pending ? "paymentReminder.alreadyPending" : "paymentReminder.send")}
-          disabled={!state.canSend}
-          onPress={() => status.balance != null && setConfirm({ seen: status.balance, changed: false })}
-        />
-      ) : null}
-      {pending ? (
-        <Pressable
-          onPress={() => void cancel(pending)}
-          disabled={cancelling}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.cancelBtn, pressed && { opacity: 0.8 }]}
-        >
-          <AppText variant="body" style={styles.cancelTxt}>
-            {t("paymentReminder.cancel")}
-          </AppText>
-        </Pressable>
-      ) : null}
-
-      {state.eligibleRecipients.length > 0 || status.history.length > 0 ? (
-        <View style={styles.history}>
-          <AppText variant="label" soft isRTL={isRTL}>
-            {t("paymentReminder.history")}
-          </AppText>
-          {status.history.length === 0 ? (
-            <AppText variant="caption" muted isRTL={isRTL}>
-              {t("paymentReminder.noHistory")}
-            </AppText>
-          ) : (
-            status.history.map((h) => (
-              <View key={h.id} style={styles.historyRow}>
-                <View style={[styles.head, flip && styles.rowReverse]}>
-                  <AppText variant="body" isRTL={isRTL} style={styles.historyTitle}>
-                    {displayMoney(h.amount)} · {h.recipient_name}
-                  </AppText>
-                  <AppText
-                    variant="caption"
+          {status.is_family && state.showAction ? (
+            <View style={styles.recipients} accessibilityRole="radiogroup" accessibilityLabel={t("paymentReminder.chooseRecipient")}>
+              <AppText variant="label" soft isRTL={isRTL}>
+                {t("paymentReminder.chooseRecipient")}
+              </AppText>
+              {status.members.map((m) => {
+                const selectable = m.ineligible_reason == null && !pending;
+                const selected = recipientId === m.id;
+                const isPendingRecipient = pending?.recipient_id === m.id;
+                return (
+                  <Pressable
+                    key={`${m.kind}:${m.id}`}
+                    disabled={!selectable}
+                    onPress={() => setRecipientId(m.id)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected, disabled: !selectable }}
                     style={[
-                      styles.statusPill,
-                      h.status === "pending" && styles.statusPending,
-                      h.status === "read" && styles.statusRead,
-                      (h.status === "settled" || h.status === "account_changed") && styles.statusClosed,
+                      styles.radio,
+                      flip && styles.rowReverse,
+                      selected && styles.radioOn,
+                      !selectable && !isPendingRecipient && styles.radioOff,
                     ]}
                   >
-                    {t(STATUS_KEY[h.status])}
-                  </AppText>
-                </View>
+                    <View style={[styles.dot, selected && styles.dotOn]}>{selected ? <View style={styles.dotInner} /> : null}</View>
+                    <AppText variant="body" isRTL={isRTL} style={styles.radioName}>
+                      {m.name}
+                    </AppText>
+                    <AppText variant="caption" muted style={styles.radioMeta}>
+                      {m.ineligible_reason === "no_login"
+                        ? t("paymentReminder.noLoginTag")
+                        : m.ineligible_reason
+                          ? t("paymentReminder.notEligibleTag")
+                          : isPendingRecipient
+                            ? t("paymentReminder.statusPending")
+                            : m.own_balance
+                              ? `${t("paymentReminder.ownBalance")} ${m.own_balance < 0 ? "−" : ""}${displayMoney(Math.abs(m.own_balance))}`
+                              : `${t("paymentReminder.ownBalance")} ${t("billing.balanceEven")}`}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {state.notice ? (
+            <AppText variant="caption" isRTL={isRTL} style={styles.notice}>
+              {t(NOTICE_KEY[state.notice])}
+            </AppText>
+          ) : null}
+
+          {pending ? (
+            <AppText variant="caption" isRTL={isRTL} style={styles.noticeInfo}>
+              {t("paymentReminder.pendingNotice")
+                .replace("{name}", pending.recipient_name)
+                .replace("{when}", formatWhen(pending.sent_at, language))}
+            </AppText>
+          ) : null}
+
+          {state.showAction ? (
+            <PrimaryButton
+              label={t(pending ? "paymentReminder.alreadyPending" : "paymentReminder.send")}
+              disabled={!state.canSend}
+              onPress={() => status.balance != null && setConfirm({ seen: status.balance, changed: false })}
+            />
+          ) : null}
+          {pending ? (
+            <Pressable
+              onPress={() => void cancel(pending)}
+              disabled={cancelling}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.cancelBtn, pressed && { opacity: 0.8 }]}
+            >
+              <AppText variant="body" style={styles.cancelTxt}>
+                {t("paymentReminder.cancel")}
+              </AppText>
+            </Pressable>
+          ) : null}
+
+          {state.eligibleRecipients.length > 0 || status.history.length > 0 ? (
+            <View style={styles.history}>
+              <AppText variant="label" soft isRTL={isRTL}>
+                {t("paymentReminder.history")}
+              </AppText>
+              {status.history.length === 0 ? (
                 <AppText variant="caption" muted isRTL={isRTL}>
-                  {t("paymentReminder.sentAt").replace("{when}", formatWhen(h.sent_at, language))}
+                  {t("paymentReminder.noHistory")}
                 </AppText>
-                {h.read_at ? (
-                  <AppText variant="caption" muted isRTL={isRTL}>
-                    {t("paymentReminder.readAt").replace("{when}", formatWhen(h.read_at, language))}
-                  </AppText>
-                ) : null}
-                {h.closed_at ? (
-                  <AppText variant="caption" muted isRTL={isRTL}>
-                    {t(h.status === "cancelled" ? "paymentReminder.cancelledAt" : "paymentReminder.closedAt").replace(
-                      "{when}",
-                      formatWhen(h.closed_at, language)
-                    )}
-                  </AppText>
-                ) : null}
-                {h.shown_amount != null && h.shown_amount !== h.amount ? (
-                  <AppText variant="caption" muted isRTL={isRTL}>
-                    {t("paymentReminder.shownAs").replace("{amount}", displayMoney(h.shown_amount))}
-                  </AppText>
-                ) : null}
-              </View>
-            ))
-          )}
+              ) : (
+                status.history.map((h) => (
+                  <View key={h.id} style={styles.historyRow}>
+                    <View style={[styles.head, flip && styles.rowReverse]}>
+                      <AppText variant="body" isRTL={isRTL} style={styles.historyTitle}>
+                        {displayMoney(h.amount)} · {h.recipient_name}
+                      </AppText>
+                      <AppText
+                        variant="caption"
+                        style={[
+                          styles.statusPill,
+                          h.status === "pending" && styles.statusPending,
+                          h.status === "read" && styles.statusRead,
+                          (h.status === "settled" || h.status === "account_changed") && styles.statusClosed,
+                        ]}
+                      >
+                        {t(STATUS_KEY[h.status])}
+                      </AppText>
+                    </View>
+                    <AppText variant="caption" muted isRTL={isRTL}>
+                      {t("paymentReminder.sentAt").replace("{when}", formatWhen(h.sent_at, language))}
+                    </AppText>
+                    {h.read_at ? (
+                      <AppText variant="caption" muted isRTL={isRTL}>
+                        {t("paymentReminder.readAt").replace("{when}", formatWhen(h.read_at, language))}
+                      </AppText>
+                    ) : null}
+                    {h.closed_at ? (
+                      <AppText variant="caption" muted isRTL={isRTL}>
+                        {t(h.status === "cancelled" ? "paymentReminder.cancelledAt" : "paymentReminder.closedAt").replace(
+                          "{when}",
+                          formatWhen(h.closed_at, language)
+                        )}
+                      </AppText>
+                    ) : null}
+                    {h.shown_amount != null && h.shown_amount !== h.amount ? (
+                      <AppText variant="caption" muted isRTL={isRTL}>
+                        {t("paymentReminder.shownAs").replace("{amount}", displayMoney(h.shown_amount))}
+                      </AppText>
+                    ) : null}
+                  </View>
+                ))
+              )}
+            </View>
+          ) : null}
         </View>
-      ) : null}
+      </AnimatedOptionExpand>
 
       <Modal visible={!!confirm} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setConfirm(null)}>
         <View style={styles.backdrop} accessibilityViewIsModal>
@@ -408,38 +414,13 @@ const styles = StyleSheet.create({
   head: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
   rowReverse: { flexDirection: "row-reverse" },
   headTitle: { color: theme.colors.alertSubject, fontWeight: "800" },
-  headChip: {
-    backgroundColor: theme.colors.surfaceElevated,
-    borderRadius: theme.radius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    overflow: "hidden",
-    fontWeight: "700",
-  },
-  familyBanner: {
-    backgroundColor: theme.colors.infoBg,
-    borderWidth: 1,
-    borderColor: theme.colors.infoBorder,
-    borderRadius: theme.radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: theme.colors.info,
-    fontWeight: "700",
-    overflow: "hidden",
-  },
-  balanceBox: {
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceElevated,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 4,
-  },
-  balanceOwe: { backgroundColor: theme.colors.errorBg, borderColor: theme.colors.errorBorder },
-  balanceCredit: { backgroundColor: theme.colors.successBg, borderColor: theme.colors.success },
-  balanceLabel: { color: theme.colors.alertSubject, fontWeight: "800" },
+  summary: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: theme.controls.minTouch },
+  summaryCopy: { flex: 1, minWidth: 0, gap: 2 },
   balanceValue: { color: theme.colors.text, fontVariant: ["tabular-nums"] },
+  balanceValueOwe: { color: theme.colors.error },
+  balanceValueCredit: { color: theme.colors.success },
+  chev: { fontSize: 12, color: theme.colors.textSoft, width: 16, textAlign: "center" },
+  body: { gap: theme.spacing.sm, paddingTop: theme.spacing.sm },
   recipients: { gap: 6 },
   radio: {
     flexDirection: "row",
