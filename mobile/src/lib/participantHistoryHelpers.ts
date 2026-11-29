@@ -23,6 +23,23 @@ export function rosterOverrideKey(sessionId: string, isManual: boolean, payeeId:
   return `${sessionId}:${isManual ? "m" : "u"}:${payeeId}`;
 }
 
+/**
+ * Whether a history row belongs to a manual participant. In a family report the row's member decides; otherwise any
+ * row that is not the picked athlete's own is a manual one. Takes the family explicitly so load() can pass the family
+ * it just fetched — React state set in the same call is not visible there yet, and a missing family would file the
+ * other members' rows as manual, so their subscription coverage would be looked up by the wrong id and never found.
+ */
+export function isManualParticipantRow(
+  reg: ParticipantHistoryRow,
+  family: AthleteFamily | null,
+  athleteId: string,
+  payeeIsManual: boolean
+): boolean {
+  const member = family?.members.find((m) => m.id === reg.athlete_user_id);
+  if (member) return member.kind === "manual";
+  return payeeIsManual || reg.athlete_user_id !== athleteId;
+}
+
 export type AttStatus = "unset" | "arrived" | "absent";
 
 export function attStatusFromRow(reg: ParticipantHistoryRow): AttStatus {

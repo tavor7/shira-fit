@@ -56,6 +56,7 @@ import { RefreshFailedNotice } from "../components/RefreshFailedNotice";
 import type { PricingRateTierRow } from "../lib/pricingRates";
 import {
   computeBillingSummary,
+  isManualParticipantRow,
   mergedHistorySections,
   parseMoney,
   rosterOverrideKey,
@@ -214,9 +215,7 @@ export default function ParticipantHistoryScreen({
   }
 
   function isManualHistoryRow(reg: ParticipantHistoryRow): boolean {
-    const m = memberForRow(reg);
-    if (m) return m.kind === "manual";
-    return payeeIsManual || reg.athlete_user_id !== athleteId;
+    return isManualParticipantRow(reg, familyContext, athleteId, payeeIsManual);
   }
 
   function showError(msg: string) {
@@ -1013,8 +1012,10 @@ export default function ParticipantHistoryScreen({
     const receiptSourceIds = [
       ...new Set([...next.map((r) => r.registration_id), ...payRows.map((p) => p.id)]),
     ];
-    const appRegIds = next.filter((r) => !isManualHistoryRow(r)).map((r) => r.registration_id);
-    const manualRegIds = next.filter((r) => isManualHistoryRow(r)).map((r) => r.registration_id);
+    // activeFamily, not familyContext: the state set above is not visible inside this call yet.
+    const isManualRow = (r: ParticipantHistoryRow) => isManualParticipantRow(r, activeFamily, athleteId, payeeIsManual);
+    const appRegIds = next.filter((r) => !isManualRow(r)).map((r) => r.registration_id);
+    const manualRegIds = next.filter((r) => isManualRow(r)).map((r) => r.registration_id);
 
     // Performance Phase 5: everything below depends only on the history / payments above, not on each other, so it is
     // requested in one parallel wave (it used to be five waves one after another: coverage, staff names, receipts,
