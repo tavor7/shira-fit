@@ -1,4 +1,5 @@
-import type { SubscriptionWeekUtilization } from "./subscriptions";
+import { addDaysToISODate } from "./sessionTime";
+import type { SubscriptionListRow, SubscriptionOverviewBreakdownRow, SubscriptionWeekUtilization } from "./subscriptions";
 
 export type UtilizationLegendKey = "used" | "unmarked" | "reserved" | "remaining" | "unused";
 
@@ -8,8 +9,6 @@ export type UtilizationViewModel = {
   available: number;
   /** Rounded share of `available`, not clamped: over-allocation must stay visible. */
   occupiedPct: number;
-  usedPct: number;
-  headlineKey: "subscriptions.overview.pctClosed" | "subscriptions.overview.pctCurrent" | "subscriptions.overview.pctFuture";
   /** Widths of the bar's parts in percent. Always sums to at most 100, whatever the data says. */
   bar: { used: number; unmarked: number; reserved: number };
   legend: { key: UtilizationLegendKey; value: number }[];
@@ -37,13 +36,6 @@ export function buildUtilizationViewModel(u: SubscriptionWeekUtilization): Utili
     occupied,
     available: u.available,
     occupiedPct: pct(occupied, u.available),
-    usedPct: pct(u.used, u.available),
-    headlineKey:
-      u.mode === "closed"
-        ? "subscriptions.overview.pctClosed"
-        : u.mode === "future"
-          ? "subscriptions.overview.pctFuture"
-          : "subscriptions.overview.pctCurrent",
     bar: {
       used: scale > 0 ? (u.used / scale) * 100 : 0,
       unmarked: scale > 0 ? (u.unmarked / scale) * 100 : 0,
@@ -75,4 +67,39 @@ export function buildOverviewAttention(input: {
   if (input.chargesNext7Count > 0) out.push({ key: "chargesSoon", count: input.chargesNext7Count, amountIls: input.chargesNext7Ils });
   if (input.endingNext14Count > 0) out.push({ key: "endingSoon", count: input.endingNext14Count });
   return out;
+}
+
+export type OverviewAccountItem = { subscriptionId: string; name: string; date: string | null; amountIls: number | null; isDeleted: boolean };
+
+/**
+ * Who is behind a "Needs attention" count. Each selection mirrors the filter manager_subscription_overview_stats counts
+ * with, so the list always matches the number on the row it opens from.
+ */
+export function selectChargesSoon(rows: SubscriptionListRow[], todayIso: string): OverviewAccountItem[] {
+  const until = addDaysToISODate(todayIso, 7);
+  return rows
+    .filter((r) => r.next_billing_date != null && r.next_billing_date >= todayIso && r.next_billing_date <= until)
+    .sort((a, b) => (a.next_billing_date as string).localeCompare(b.next_billing_date as string))
+    .map((r) => ({ subscriptionId: r.subscription_id, name: r.payee_display_name, date: r.next_billing_date, amountIls: r.monthly_price_ils, isDeleted: false }));
+}
+
+export function selectEndingSoon(rows: SubscriptionListRow[], todayIso: string): OverviewAccountItem[] {
+  const until = addDaysToISODate(todayIso, 14);
+  return rows
+    .filter(
+      (r) =>
+        (r.display_status === "active" || r.display_status === "frozen") &&
+        r.effective_plan_end_date != null &&
+        r.effective_plan_end_date >= todayIso &&
+        r.effective_plan_end_date <= until
+    )
+    .sort((a, b) => (a.effective_plan_end_date as string).localeCompare(b.effective_plan_end_date as string))
+    .map((r) => ({ subscriptionId: r.subscription_id, name: r.payee_display_name, date: r.effective_plan_end_date, amountIls: null, isDeleted: false }));
+}
+
+export function selectOpenBalances(rows: SubscriptionOverviewBreakdownRow[]): OverviewAccountItem[] {
+  return rows
+    .filter((r) => r.outstanding_ils > 0)
+    .sort((a, b) => b.outstanding_ils - a.outstanding_ils)
+    .map((r) => ({ subscriptionId: r.subscription_id, name: r.payee_display_name, date: null, amountIls: r.outstanding_ils, isDeleted: r.is_deleted }));
 }

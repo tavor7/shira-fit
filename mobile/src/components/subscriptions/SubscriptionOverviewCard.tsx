@@ -4,20 +4,31 @@ import { router, useFocusEffect, type Href } from "expo-router";
 import { theme } from "../../theme";
 import { useI18n } from "../../context/I18nContext";
 import { supabase } from "../../lib/supabase";
-import { formatISODateDayMonth } from "../../lib/dateFormat";
+import { formatISODateDayMonth, formatISODateWeekdayDayMonth } from "../../lib/dateFormat";
 import { displayMoney } from "../../lib/displayFormat";
-import { rowFlipFor } from "../../lib/layoutDirection";
+import { rowFlipFor, userContentTextProps } from "../../lib/layoutDirection";
 import { pluralKey } from "../../lib/pluralKey";
-import { addStudioWeeksIso, weekBoundsSunday } from "../../lib/studioWeek";
+import { addStudioWeeksIso, studioTodayIso, weekBoundsSunday } from "../../lib/studioWeek";
 import {
+  rpcListActiveSubscriptions,
   rpcManagerSubscriptionOverviewBreakdown,
   rpcManagerSubscriptionOverviewStats,
   rpcManagerSubscriptionWeekUtilization,
+  type SubscriptionListRow,
   type SubscriptionOverviewBreakdownRow,
   type SubscriptionOverviewStats,
   type SubscriptionWeekUtilization,
 } from "../../lib/subscriptions";
-import { buildOverviewAttention, buildUtilizationViewModel, type UtilizationLegendKey } from "../../lib/subscriptionUtilization";
+import {
+  buildOverviewAttention,
+  buildUtilizationViewModel,
+  selectChargesSoon,
+  selectEndingSoon,
+  selectOpenBalances,
+  type OverviewAccountItem,
+  type UtilizationLegendKey,
+} from "../../lib/subscriptionUtilization";
+import { AnimatedChevron } from "../AnimatedChevron";
 import { AnimatedOptionExpand } from "../AnimatedOptionExpand";
 import { SubscriptionCorrectionsModal } from "./SubscriptionCorrectionsModal";
 
@@ -30,6 +41,10 @@ type Props = {
 };
 
 type Filter = "all" | "open" | "frozen";
+
+/** Attention rows that open into the list of accounts behind their count. */
+type ExpandableKey = "openBalance" | "chargesSoon" | "endingSoon";
+const EXPANDABLE: readonly string[] = ["openBalance", "chargesSoon", "endingSoon"];
 
 const LEGEND_COLOR: Record<UtilizationLegendKey, string> = {
   used: theme.colors.success,
@@ -54,6 +69,10 @@ function statusLabelKey(status: string): string {
   }
 }
 
+function openSubscription(subscriptionId: string) {
+  router.push(`/(app)/manager/subscriptions/${subscriptionId}` as Href);
+}
+
 /**
  * The Overview's subscription section. It loads on its own, so a failure here cannot affect the rest of the Overview, and
  * a failed refresh shows an error rather than the previous period's or week's numbers.
@@ -68,12 +87,15 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
   const [weekLoading, setWeekLoading] = useState(true);
   const [weekError, setWeekError] = useState(false);
   const [correctionsOpen, setCorrectionsOpen] = useState(false);
-  const [showHow, setShowHow] = useState(false);
+  const [expanded, setExpanded] = useState<ExpandableKey | null>(null);
   const [showList, setShowList] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [rows, setRows] = useState<SubscriptionOverviewBreakdownRow[] | null>(null);
   const [rowsLoading, setRowsLoading] = useState(false);
   const [rowsError, setRowsError] = useState(false);
+  const [active, setActive] = useState<SubscriptionListRow[] | null>(null);
+  const [activeLoading, setActiveLoading] = useState(false);
+  const [activeError, setActiveError] = useState(false);
   const statsSeq = useRef(0);
   const weekSeq = useRef(0);
 
@@ -141,6 +163,19 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
     }
   }, []);
 
+  const loadActive = useCallback(async () => {
+    setActiveLoading(true);
+    setActiveError(false);
+    try {
+      setActive(await rpcListActiveSubscriptions(supabase));
+    } catch {
+      setActive(null);
+      setActiveError(true);
+    } finally {
+      setActiveLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     setStats(null);
     setStatsError(false);
@@ -157,14 +192,22 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
     useCallback(() => {
       void loadStats();
       void loadWeek();
-      if (showList) void loadRows();
-    }, [loadStats, loadWeek, loadRows, showList])
+      if (showList || expanded === "openBalance") void loadRows();
+      if (expanded === "chargesSoon" || expanded === "endingSoon") void loadActive();
+    }, [loadStats, loadWeek, loadRows, loadActive, showList, expanded])
   );
 
   const toggleList = () => {
     const next = !showList;
     setShowList(next);
     if (next && rows === null) void loadRows();
+  };
+
+  const toggleExpanded = (key: ExpandableKey) => {
+    const next = expanded === key ? null : key;
+    setExpanded(next);
+    if (next === "openBalance" && rows === null) void loadRows();
+    if ((next === "chargesSoon" || next === "endingSoon") && active === null) void loadActive();
   };
 
   const vm = useMemo(() => (week ? buildUtilizationViewModel(week) : null), [week]);
@@ -184,6 +227,15 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
         : [],
     [stats, week?.over_allocated]
   );
+
+  const accounts = useMemo((): Record<ExpandableKey, OverviewAccountItem[] | null> => {
+    const today = studioTodayIso();
+    return {
+      openBalance: rows ? selectOpenBalances(rows) : null,
+      chargesSoon: active ? selectChargesSoon(active, today) : null,
+      endingSoon: active ? selectEndingSoon(active, today) : null,
+    };
+  }, [rows, active]);
 
   const usageBySubscriptionPayee = useMemo(() => {
     const map = new Map<string, { occupied: number; available: number }>();
@@ -205,10 +257,42 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
     .replace("{from}", formatISODateDayMonth(weekStart, language))
     .replace("{to}", formatISODateDayMonth(weekBoundsSunday(weekStart).end, language));
 
-  const detailParts: string[] = [];
-  if (week?.attended) detailParts.push(pluralKey(t, "subscriptions.overview.detailAttended", week.attended).replace("{n}", String(week.attended)));
-  if (week?.penalty) detailParts.push(pluralKey(t, "subscriptions.overview.detailPenalty", week.penalty).replace("{n}", String(week.penalty)));
-  if (week?.released) detailParts.push(pluralKey(t, "subscriptions.overview.detailReleased", week.released).replace("{n}", String(week.released)));
+  const renderAccounts = (key: ExpandableKey) => {
+    const list = accounts[key];
+    const loading = key === "openBalance" ? rowsLoading : activeLoading;
+    const failed = key === "openBalance" ? rowsError : activeError;
+    const retry = key === "openBalance" ? loadRows : loadActive;
+    if (loading && !list) return <ActivityIndicator color={theme.colors.textMuted} style={styles.spinner} />;
+    if (failed || !list) {
+      return <RetryLine message={t("subscriptions.overview.loadError")} onRetry={() => void retry()} retryLabel={t("subscriptions.retry")} isRTL={isRTL} />;
+    }
+    if (list.length === 0) return <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.overview.accountsEmpty")}</Text>;
+    return list.map((a) => {
+      const meta = a.isDeleted
+        ? t("subscriptions.statusDeleted")
+        : a.date == null
+          ? null
+          : key === "endingSoon"
+            ? t("subscriptions.overview.endsOn").replace("{date}", formatISODateDayMonth(a.date, language))
+            : formatISODateWeekdayDayMonth(a.date, language);
+      return (
+        <Pressable
+          key={a.subscriptionId}
+          onPress={() => openSubscription(a.subscriptionId)}
+          style={({ pressed }) => [styles.account, flip && styles.rowRtl, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <View style={styles.accountMain}>
+            <Text style={[styles.rowName, isRTL && styles.rtl]} numberOfLines={1} {...userContentTextProps}>
+              {a.name}
+            </Text>
+            {meta ? <Text style={[styles.rowMeta, isRTL && styles.rtl]}>{meta}</Text> : null}
+          </View>
+          {a.amountIls != null ? <Text style={styles.accountAmount}>{displayMoney(a.amountIls)}</Text> : null}
+        </Pressable>
+      );
+    });
+  };
 
   return (
     <View style={styles.card}>
@@ -278,9 +362,7 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
                 {vm.occupied} / {vm.available}
                 {"⁩"}
               </Text>
-              <Text style={[styles.headlinePct, isRTL && styles.rtl]}>
-                {t(vm.headlineKey).replace("{pct}", String(vm.occupiedPct)).replace("{used}", String(vm.usedPct))}
-              </Text>
+              <Text style={styles.headlinePct}>{`${vm.occupiedPct}%`}</Text>
             </View>
 
             <View
@@ -307,19 +389,11 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
               ))}
             </View>
 
-            {detailParts.length > 0 ? <Text style={[styles.detail, isRTL && styles.rtl]}>{detailParts.join(" · ")}</Text> : null}
             {week.extra_regular_price > 0 ? (
-              <View style={styles.extraBox}>
-                <Text style={[styles.extraText, isRTL && styles.rtl]}>
-                  {pluralKey(t, "subscriptions.overview.extra", week.extra_regular_price).replace("{n}", String(week.extra_regular_price))}
-                </Text>
-              </View>
+              <Text style={[styles.muted, isRTL && styles.rtl]}>
+                {t("subscriptions.overview.extraShort").replace("{n}", String(week.extra_regular_price))}
+              </Text>
             ) : null}
-
-            <Pressable onPress={() => setShowHow((v) => !v)} style={styles.howBtn} accessibilityRole="button" accessibilityState={{ expanded: showHow }}>
-              <Text style={[styles.howBtnText, isRTL && styles.rtl]}>{t("subscriptions.overview.howCalculated")}</Text>
-            </Pressable>
-            {showHow ? <Text style={[styles.detail, isRTL && styles.rtl]}>{t("subscriptions.overview.howCalculatedBody")}</Text> : null}
           </>
         )}
       </View>
@@ -329,23 +403,46 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
           <Text style={[styles.panelTitle, isRTL && styles.rtl]}>{t("subscriptions.overview.attention")}</Text>
           {attention.map((a) => {
             const body = (
-              <>
+              <View style={styles.attentionMain}>
                 <Text style={[styles.attentionTitle, isRTL && styles.rtl]}>
                   {pluralKey(t, `subscriptions.overview.attention.${a.key}`, a.count).replace("{n}", String(a.count))}
                 </Text>
                 {a.amountIls != null ? <Text style={[styles.attentionSub, isRTL && styles.rtl]}>{displayMoney(a.amountIls)}</Text> : null}
-              </>
+              </View>
             );
-            return a.key === "pendingCorrections" || a.key === "awaitingAccounting" ? (
-              <Pressable
-                key={a.key}
-                onPress={() => setCorrectionsOpen(true)}
-                style={({ pressed }) => [styles.attentionRow, styles.attentionRowAlert, pressed && styles.pressed]}
-                accessibilityRole="button"
-              >
-                {body}
-              </Pressable>
-            ) : (
+            if (a.key === "pendingCorrections" || a.key === "awaitingAccounting") {
+              return (
+                <Pressable
+                  key={a.key}
+                  onPress={() => setCorrectionsOpen(true)}
+                  style={({ pressed }) => [styles.attentionRow, styles.attentionRowAlert, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                >
+                  {body}
+                </Pressable>
+              );
+            }
+            if (EXPANDABLE.includes(a.key)) {
+              const key = a.key as ExpandableKey;
+              const open = expanded === key;
+              return (
+                <View key={a.key} style={styles.attentionGroup}>
+                  <Pressable
+                    onPress={() => toggleExpanded(key)}
+                    style={({ pressed }) => [styles.attentionRow, styles.attentionRowPressable, flip && styles.rowRtl, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: open }}
+                  >
+                    {body}
+                    <AnimatedChevron open={open} style={styles.chev} />
+                  </Pressable>
+                  <AnimatedOptionExpand open={open}>
+                    <View style={styles.accounts}>{open ? renderAccounts(key) : null}</View>
+                  </AnimatedOptionExpand>
+                </View>
+              );
+            }
+            return (
               <View key={a.key} style={[styles.attentionRow, a.key === "overAllocated" && styles.attentionRowAlert]}>
                 {body}
               </View>
@@ -367,16 +464,9 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
               <Text style={[styles.moneyVal, styles.moneyValAccent, isRTL && styles.rtl]}>{displayMoney(stats.payments_total_ils)}</Text>
             </View>
           </View>
-          <View style={[styles.banner, stats.open_balance_ils > 0 ? styles.bannerOwe : styles.bannerOk]}>
-            <Text style={[styles.bannerLbl, isRTL && styles.rtl]}>{t("subscriptions.overview.openBalance")}</Text>
-            <Text style={[styles.bannerVal, isRTL && styles.rtl]}>{displayMoney(stats.open_balance_ils)}</Text>
-            {stats.credit_ils > 0 ? (
-              <Text style={[styles.bannerHint, isRTL && styles.rtl]}>
-                {t("subscriptions.overview.credit").replace("{amount}", displayMoney(stats.credit_ils))}
-              </Text>
-            ) : null}
-            <Text style={[styles.bannerHint, isRTL && styles.rtl]}>{t("subscriptions.overview.openBalanceHint")}</Text>
-          </View>
+          {stats.credit_ils > 0 ? (
+            <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.overview.credit").replace("{amount}", displayMoney(stats.credit_ils))}</Text>
+          ) : null}
         </View>
       ) : null}
 
@@ -425,7 +515,7 @@ export function SubscriptionOverviewCard({ rangeStart, rangeEnd, anchorDate }: P
                   return (
                     <Pressable
                       key={row.subscription_id}
-                      onPress={() => router.push(`/(app)/manager/subscriptions/${row.subscription_id}` as Href)}
+                      onPress={() => openSubscription(row.subscription_id)}
                       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
                       accessibilityRole="button"
                     >
@@ -506,7 +596,7 @@ const styles = StyleSheet.create({
   weekLabel: { fontSize: 12, fontWeight: "700", color: theme.colors.textMuted },
   headlineRow: { flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: 10 },
   headline: { fontSize: 34, fontWeight: "800", color: theme.colors.text, fontVariant: ["tabular-nums"] },
-  headlinePct: { fontSize: 14, fontWeight: "700", color: theme.colors.alertSubject, flexShrink: 1 },
+  headlinePct: { fontSize: 16, fontWeight: "700", color: theme.colors.alertSubject, fontVariant: ["tabular-nums"] },
   bar: { flexDirection: "row", height: 12, borderRadius: theme.radius.full, overflow: "hidden", backgroundColor: theme.colors.borderInput, gap: 2 },
   barPart: { height: "100%" },
   legend: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
@@ -516,29 +606,26 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   legendLabel: { fontSize: 11, fontWeight: "700", color: theme.colors.textMuted, flexShrink: 1 },
   legendValue: { fontSize: 18, fontWeight: "800", color: theme.colors.text, fontVariant: ["tabular-nums"] },
-  detail: { fontSize: 12, lineHeight: 18, color: theme.colors.textMuted },
-  extraBox: { padding: 10, borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.colors.borderInput, borderStyle: "dashed", backgroundColor: theme.colors.surface },
-  extraText: { fontSize: 12, lineHeight: 17, color: theme.colors.alertSubject },
-  howBtn: { minHeight: 44, justifyContent: "center" },
-  howBtnText: { fontSize: 12, fontWeight: "700", color: theme.colors.textMuted, textDecorationLine: "underline" },
   muted: { fontSize: 13, color: theme.colors.textMuted },
   block: { gap: 8 },
+  attentionGroup: { gap: 6 },
   attentionRow: { minHeight: 48, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 12, gap: 2, borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceElevated },
+  attentionRowPressable: { flexDirection: "row", alignItems: "center", gap: 8 },
   attentionRowAlert: { backgroundColor: theme.colors.errorBg, borderColor: theme.colors.errorBorder },
+  attentionMain: { flex: 1, gap: 2 },
   attentionTitle: { fontSize: 13, fontWeight: "700", color: theme.colors.text },
   attentionSub: { fontSize: 12, color: theme.colors.textMuted },
+  chev: { fontSize: 12, color: theme.colors.textSoft, width: 16, textAlign: "center" },
+  accounts: { gap: 6, paddingHorizontal: 4 },
+  account: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingVertical: 8, paddingHorizontal: 12, borderRadius: theme.radius.md, backgroundColor: theme.colors.backgroundAlt },
+  accountMain: { flex: 1, gap: 2 },
+  accountAmount: { fontSize: 13, fontWeight: "700", color: theme.colors.text, fontVariant: ["tabular-nums"] },
   moneyGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   moneyCell: { flexGrow: 1, flexBasis: 130, padding: 12, borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceElevated, borderWidth: 1, borderColor: theme.colors.border },
   moneyCellAccent: { borderColor: theme.colors.success },
   moneyLbl: { fontSize: 11, fontWeight: "700", color: theme.colors.textSoft, marginBottom: 4 },
   moneyVal: { fontSize: 16, fontWeight: "800", color: theme.colors.text, fontVariant: ["tabular-nums"] },
   moneyValAccent: { color: theme.colors.success },
-  banner: { padding: 14, borderRadius: theme.radius.lg, borderWidth: 1, gap: 4 },
-  bannerOwe: { backgroundColor: theme.colors.errorBg, borderColor: theme.colors.errorBorder },
-  bannerOk: { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border },
-  bannerLbl: { fontSize: 12, fontWeight: "800", color: theme.colors.alertSubject },
-  bannerVal: { ...theme.typography.display, color: theme.colors.text, fontVariant: ["tabular-nums"] },
-  bannerHint: { fontSize: 12, lineHeight: 17, color: theme.colors.alertSubject },
   ghost: { alignSelf: "flex-start", minHeight: 44, justifyContent: "center", paddingHorizontal: 14, borderRadius: theme.radius.full, backgroundColor: theme.colors.backgroundAlt, borderWidth: 1, borderColor: theme.colors.border },
   ghostText: { fontSize: 13, fontWeight: "700", color: theme.colors.text },
   pressed: { opacity: 0.85 },
