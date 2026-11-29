@@ -1,6 +1,6 @@
 import { normalizePaymentMethodKey } from "./paymentMethod";
 import { resolveSessionBillingPriceLocal } from "./sessionSlotPrice";
-import type { AthleteFamily } from "./athleteFamilies";
+import type { AthleteFamily, AthleteFamilyMember } from "./athleteFamilies";
 import type { PricingRateTierRow } from "./pricingRates";
 import type { AthleteAccountPayment, ParticipantHistoryRow, SubscriptionChargeHistoryRow } from "../types/database";
 
@@ -38,6 +38,21 @@ export function isManualParticipantRow(
   const member = family?.members.find((m) => m.id === reg.athlete_user_id);
   if (member) return member.kind === "manual";
   return payeeIsManual || reg.athlete_user_id !== athleteId;
+}
+
+/** One family member's share of a family report: their own sessions, account payments and subscription charges. */
+export function historyForMember(
+  member: AthleteFamilyMember,
+  rows: ParticipantHistoryRow[],
+  payments: AthleteAccountPayment[],
+  charges: SubscriptionChargeHistoryRow[]
+): { rows: ParticipantHistoryRow[]; payments: AthleteAccountPayment[]; charges: SubscriptionChargeHistoryRow[] } {
+  const isManual = member.kind === "manual";
+  return {
+    rows: rows.filter((r) => r.athlete_user_id === member.id),
+    payments: payments.filter((p) => p.payee_id === member.id && !!p.payee_is_manual === isManual),
+    charges: charges.filter((c) => c.payee_id === member.id && !!c.payee_is_manual === isManual),
+  };
 }
 
 export type AttStatus = "unset" | "arrived" | "absent";
