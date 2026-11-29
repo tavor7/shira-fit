@@ -56,6 +56,7 @@ import { RefreshFailedNotice } from "../components/RefreshFailedNotice";
 import type { PricingRateTierRow } from "../lib/pricingRates";
 import {
   computeBillingSummary,
+  historyForMember,
   isManualParticipantRow,
   mergedHistorySections,
   parseMoney,
@@ -154,7 +155,6 @@ export default function ParticipantHistoryScreen({
   const [rows, setRows] = useState<ParticipantHistoryRow[]>([]);
   const [accountPayments, setAccountPayments] = useState<AthleteAccountPayment[]>([]);
   const [coveredRegistrationIds, setCoveredRegistrationIds] = useState<Set<string>>(new Set());
-  const [subscriptionChargesIls, setSubscriptionChargesIls] = useState(0);
   const [subscriptionCharges, setSubscriptionCharges] = useState<SubscriptionChargeHistoryRow[]>([]);
   const [globalTiers, setGlobalTiers] = useState<PricingRateTierRow[]>([]);
   const [athleteTiers, setAthleteTiers] = useState<PricingRateTierRow[]>([]);
@@ -165,6 +165,7 @@ export default function ParticipantHistoryScreen({
   const [sessionCoachById, setSessionCoachById] = useState<Record<string, string>>({});
   const [payeeIsManual, setPayeeIsManual] = useState(false);
   const [familyContext, setFamilyContext] = useState<AthleteFamily | null>(null);
+  const [memberScopeKey, setMemberScopeKey] = useState<string | null>(null);
   const [athleteTiersByMember, setAthleteTiersByMember] = useState<Record<string, PricingRateTierRow[]>>({});
   const [addPayOpen, setAddPayOpen] = useState(false);
   const [addDiscountOpen, setAddDiscountOpen] = useState(false);
@@ -593,16 +594,38 @@ export default function ParticipantHistoryScreen({
     });
   }
 
+  // In a family report, the member the list and totals are narrowed to (null = the whole family). The family's data is
+  // already loaded, so switching only filters it; the current-balance card stays family-wide.
+  const scopedMember =
+    familyContext?.members.find((m) => memberPayeeKey(m.kind, m.id) === memberScopeKey) ?? null;
+  const scoped = useMemo(
+    () =>
+      scopedMember
+        ? historyForMember(scopedMember, rows, accountPayments, subscriptionCharges)
+        : { rows, payments: accountPayments, charges: subscriptionCharges },
+    [scopedMember, rows, accountPayments, subscriptionCharges]
+  );
+  // New payments / discounts go to the member on screen, or to the picked athlete for the whole family.
+  const actionPayee = scopedMember
+    ? { id: scopedMember.id, isManual: scopedMember.kind === "manual", label: scopedMember.name?.trim() || athleteLabel }
+    : { id: athleteId, isManual: payeeIsManual, label: athleteLabel };
+  const subscriptionChargesIls = useMemo(
+    () => scoped.charges.reduce((sum, c) => sum + (parseMoney(c.amount_ils) ?? 0), 0),
+    [scoped.charges]
+  );
+
   const sections = useMemo(() => {
     if (!hasSearched) return [];
-    return mergedHistorySections(rows, accountPayments, athleteLabel, familyContext, subscriptionCharges);
-  }, [hasSearched, rows, accountPayments, athleteLabel, familyContext, subscriptionCharges]);
+    return scopedMember
+      ? mergedHistorySections(scoped.rows, scoped.payments, scopedMember.name?.trim() || "—", null, scoped.charges)
+      : mergedHistorySections(scoped.rows, scoped.payments, athleteLabel, familyContext, scoped.charges);
+  }, [hasSearched, scoped, scopedMember, athleteLabel, familyContext]);
 
   const billingSummary = useMemo(() => {
     if (!hasSearched || !athleteId) return null;
     return computeBillingSummary(
-      rows,
-      accountPayments,
+      scoped.rows,
+      scoped.payments,
       globalTiers,
       athleteTiers,
       globalKickboxTiers,
@@ -618,8 +641,7 @@ export default function ParticipantHistoryScreen({
   }, [
     hasSearched,
     athleteId,
-    rows,
-    accountPayments,
+    scoped,
     globalTiers,
     athleteTiers,
     athleteTiersByMember,
@@ -653,6 +675,11 @@ export default function ParticipantHistoryScreen({
     promise.then(clear, clear);
     return promise;
   }, []);
+
+  useEffect(() => {
+    // Another athlete opens on the whole family again, not on a member of the previous family.
+    setMemberScopeKey(null);
+  }, [athleteId, payeeIsManual]);
 
   useEffect(() => {
     if (!athleteId) {
@@ -799,7 +826,6 @@ export default function ParticipantHistoryScreen({
         setRows([]);
         setAccountPayments([]);
         setCoveredRegistrationIds(new Set());
-        setSubscriptionChargesIls(0);
         setSubscriptionCharges([]);
         setReceiptBySourceId({});
       }
@@ -816,7 +842,6 @@ export default function ParticipantHistoryScreen({
         setRows([]);
         setAccountPayments([]);
         setCoveredRegistrationIds(new Set());
-        setSubscriptionChargesIls(0);
         setSubscriptionCharges([]);
         setReceiptBySourceId({});
         setReportReady(false);
@@ -888,6 +913,8 @@ export default function ParticipantHistoryScreen({
       amount_ils: number | string;
       charge_type: SubscriptionChargeHistoryRow["charge_type"];
       created_at: string;
+      payee_id: string;
+      payee_is_manual: boolean;
       subscription_billing_periods: { period_start: string } | { period_start: string }[] | null;
     };
     let subChargesPromise;
@@ -899,14 +926,14 @@ export default function ParticipantHistoryScreen({
       );
       subChargesPromise = supabase
         .from("subscription_charges")
-        .select("id, amount_ils, charge_type, created_at, subscription_billing_periods!inner(period_start)")
+        .select("id, amount_ils, charge_type, created_at, payee_id, payee_is_manual, subscription_billing_periods!inner(period_start)")
         .gte("subscription_billing_periods.period_start", s)
         .lte("subscription_billing_periods.period_start", e)
         .or(orParts.join(","));
     } else {
       subChargesPromise = supabase
         .from("subscription_charges")
-        .select("id, amount_ils, charge_type, created_at, subscription_billing_periods!inner(period_start)")
+        .select("id, amount_ils, charge_type, created_at, payee_id, payee_is_manual, subscription_billing_periods!inner(period_start)")
         .gte("subscription_billing_periods.period_start", s)
         .lte("subscription_billing_periods.period_start", e)
         .eq("payee_id", athleteId)
@@ -1102,11 +1129,10 @@ export default function ParticipantHistoryScreen({
         amount_ils: number | string;
         charge_type: SubscriptionChargeHistoryRow["charge_type"];
         created_at: string;
+        payee_id: string;
+        payee_is_manual: boolean;
         subscription_billing_periods: { period_start: string } | { period_start: string }[] | null;
       }[] | null) ?? [];
-    setSubscriptionChargesIls(
-      subChargeRows.reduce((sum, r) => sum + (parseMoney(r.amount_ils) ?? 0), 0)
-    );
     setSubscriptionCharges(
       subChargeRows.map((r) => {
         const periods = r.subscription_billing_periods;
@@ -1117,6 +1143,8 @@ export default function ParticipantHistoryScreen({
           charge_type: r.charge_type,
           created_at: r.created_at,
           period_start: periodStart ?? r.created_at,
+          payee_id: r.payee_id,
+          payee_is_manual: r.payee_is_manual,
         };
       })
     );
@@ -1315,8 +1343,8 @@ export default function ParticipantHistoryScreen({
           setAddPayOpen(false);
           setEditAccountPayment(null);
         }}
-        payeeId={editAccountPayment?.payee_id ?? athleteId}
-        payeeIsManual={editAccountPayment?.payee_is_manual ?? payeeIsManual}
+        payeeId={editAccountPayment?.payee_id ?? actionPayee.id}
+        payeeIsManual={editAccountPayment?.payee_is_manual ?? actionPayee.isManual}
         payeeLabel={
           editAccountPayment
             ? resolveFamilyMemberByPayee(
@@ -1325,7 +1353,7 @@ export default function ParticipantHistoryScreen({
                 editAccountPayment.payee_is_manual ?? payeeIsManual
               )?.name?.trim() ||
               athleteLabel
-            : athleteLabel
+            : actionPayee.label
         }
         editPayment={editAccountPayment}
         showPayerName={!!familyContext}
@@ -1335,9 +1363,9 @@ export default function ParticipantHistoryScreen({
       <AddDiscountModal
         visible={addDiscountOpen}
         onClose={() => setAddDiscountOpen(false)}
-        payeeId={athleteId}
-        payeeIsManual={payeeIsManual}
-        payeeLabel={athleteLabel}
+        payeeId={actionPayee.id}
+        payeeIsManual={actionPayee.isManual}
+        payeeLabel={actionPayee.label}
         onSaved={() => load({ silent: true })}
       />
 
@@ -1406,7 +1434,6 @@ export default function ParticipantHistoryScreen({
                     setRows([]);
                     setAccountPayments([]);
                     setCoveredRegistrationIds(new Set());
-                    setSubscriptionChargesIls(0);
         setSubscriptionCharges([]);
                     setReportReady(false);
                     setHasSearched(false);
@@ -1435,36 +1462,78 @@ export default function ParticipantHistoryScreen({
                     {pluralKey(t, "families.reportMeta", familyContext.members.length).replace("{n}", String(familyContext.members.length))}
                   </Text>
                 </View>
-                <View style={styles.familyMembersPanel}>
+                <View
+                  style={styles.familyMembersPanel}
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel={t("families.reportScopeLabel")}
+                >
                   <Text style={[styles.familyMembersLabel, isRTL && styles.rtlText]}>
-                    {t("families.reportMembers")}
+                    {t("families.reportScopeLabel")}
                   </Text>
+                  <Pressable
+                    onPress={() => setMemberScopeKey(null)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: !scopedMember }}
+                    style={({ pressed }) => [
+                      styles.familyMemberCard,
+                      styles.familyScopeOption,
+                      rtlRowFlip && styles.familyScopeOptionRtl,
+                      !scopedMember && styles.familyScopeOptionOn,
+                      pressed && { opacity: 0.9 },
+                    ]}
+                  >
+                    <View style={[styles.familyScopeDot, !scopedMember && styles.familyScopeDotOn]}>
+                      {!scopedMember ? <View style={styles.familyScopeDotInner} /> : null}
+                    </View>
+                    <Text style={[styles.familyMemberName, styles.familyScopeText, isRTL && styles.rtlText]} numberOfLines={1}>
+                      {t("families.reportWholeFamily")}
+                    </Text>
+                  </Pressable>
                   {familyContext.members.map((m) => {
                     const phone = (m.phone ?? "").trim();
+                    const key = memberPayeeKey(m.kind, m.id);
+                    const selected = scopedMember != null && memberPayeeKey(scopedMember.kind, scopedMember.id) === key;
                     return (
-                      <View key={memberPayeeKey(m.kind, m.id)} style={styles.familyMemberCard}>
-                        <View style={[styles.familyMemberMain, rtlRowFlip && styles.familyMemberMainRtl]}>
-                          <Text style={[styles.familyMemberName, isRTL && styles.rtlText]} numberOfLines={1}>
-                            {m.name?.trim() || "—"}
-                          </Text>
-                          {m.kind === "manual" ? (
-                            <View style={styles.familyMemberBadge}>
-                              <Text style={styles.familyMemberBadgeTxt}>
-                                {t("ui.participantHistory.quickAdd")}
-                              </Text>
-                            </View>
-                          ) : null}
+                      <Pressable
+                        key={key}
+                        onPress={() => setMemberScopeKey(key)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected }}
+                        style={({ pressed }) => [
+                          styles.familyMemberCard,
+                          styles.familyScopeOption,
+                          rtlRowFlip && styles.familyScopeOptionRtl,
+                          selected && styles.familyScopeOptionOn,
+                          pressed && { opacity: 0.9 },
+                        ]}
+                      >
+                        <View style={[styles.familyScopeDot, selected && styles.familyScopeDotOn]}>
+                          {selected ? <View style={styles.familyScopeDotInner} /> : null}
                         </View>
-                        <Text
-                          style={[
-                            styles.familyMemberPhone,
-                            isRTL ? styles.familyMemberPhoneRtl : styles.ltrText,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {phone || "—"}
-                        </Text>
-                      </View>
+                        <View style={styles.familyScopeText}>
+                          <View style={[styles.familyMemberMain, rtlRowFlip && styles.familyMemberMainRtl]}>
+                            <Text style={[styles.familyMemberName, isRTL && styles.rtlText]} numberOfLines={1}>
+                              {m.name?.trim() || "—"}
+                            </Text>
+                            {m.kind === "manual" ? (
+                              <View style={styles.familyMemberBadge}>
+                                <Text style={styles.familyMemberBadgeTxt}>
+                                  {t("ui.participantHistory.quickAdd")}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text
+                            style={[
+                              styles.familyMemberPhone,
+                              isRTL ? styles.familyMemberPhoneRtl : styles.ltrText,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {phone || "—"}
+                          </Text>
+                        </View>
+                      </Pressable>
                     );
                   })}
                 </View>

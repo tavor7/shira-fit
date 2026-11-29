@@ -240,4 +240,7 @@ export type SubscriptionChargeHistoryRow = {
   created_at: string;
   /** The billing period this charge belongs to — the date the Reports screen attributes it to. */
   period_start: string;
+  /** Who the charge is posted to; lets a family report narrow to one member. */
+  payee_id?: string;
+  payee_is_manual?: boolean;
 };

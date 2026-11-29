@@ -2,6 +2,7 @@ import {
   attStatusFromRow,
   attStatusLabel,
   computeBillingSummary,
+  historyForMember,
   isManualParticipantRow,
   mergedHistorySections,
   parseMoney,
@@ -9,7 +10,7 @@ import {
 } from "./participantHistoryHelpers";
 import type { AthleteFamily } from "./athleteFamilies";
 import type { PricingRateTierRow } from "./pricingRates";
-import type { AthleteAccountPayment, ParticipantHistoryRow } from "../types/database";
+import type { AthleteAccountPayment, ParticipantHistoryRow, SubscriptionChargeHistoryRow } from "../types/database";
 
 function makeRow(overrides: Partial<ParticipantHistoryRow> = {}): ParticipantHistoryRow {
   return {
@@ -423,5 +424,43 @@ describe("isManualParticipantRow", () => {
       rows, [], tiers, [], [], {}, {}, {}, isManual, undefined, undefined, coveredByAppLookup
     );
     expect(summary.expected).toBe(45);
+  });
+});
+
+describe("historyForMember", () => {
+  const charge = (id: string, payee_id: string, payee_is_manual: boolean): SubscriptionChargeHistoryRow => ({
+    id,
+    amount_ils: 360,
+    charge_type: "recurring",
+    created_at: "2026-11-01T00:00:00Z",
+    period_start: "2026-11-01",
+    payee_id,
+    payee_is_manual,
+  });
+  const rows = [
+    makeRow({ registration_id: "reg-1", athlete_user_id: "user-1" }),
+    makeRow({ registration_id: "reg-2", athlete_user_id: "user-2" }),
+    makeRow({ registration_id: "reg-3", athlete_user_id: "manual-1" }),
+  ];
+  const payments = [
+    makePayment({ id: "pay-1", payee_id: "user-1", payee_is_manual: false }),
+    makePayment({ id: "pay-2", payee_id: "user-2", payee_is_manual: false }),
+    makePayment({ id: "pay-3", payee_id: "manual-1", payee_is_manual: true }),
+  ];
+  const charges = [charge("ch-1", "user-1", false), charge("ch-2", "user-2", false)];
+
+  it("keeps only the member's own sessions, payments and charges", () => {
+    const scoped = historyForMember({ kind: "app", id: "user-2", name: "Noa" }, rows, payments, charges);
+    expect(scoped.rows.map((r) => r.registration_id)).toEqual(["reg-2"]);
+    expect(scoped.payments.map((p) => p.id)).toEqual(["pay-2"]);
+    expect(scoped.charges.map((c) => c.id)).toEqual(["ch-2"]);
+  });
+
+  it("matches a manual member by kind as well as id", () => {
+    const scoped = historyForMember({ kind: "manual", id: "manual-1", name: "Tal" }, rows, payments, charges);
+    expect(scoped.rows.map((r) => r.registration_id)).toEqual(["reg-3"]);
+    expect(scoped.payments.map((p) => p.id)).toEqual(["pay-3"]);
+    expect(scoped.charges).toEqual([]);
+    expect(historyForMember({ kind: "app", id: "manual-1", name: "Tal" }, rows, payments, charges).payments).toEqual([]);
   });
 });
