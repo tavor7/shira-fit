@@ -2,6 +2,7 @@ import {
   attStatusFromRow,
   attStatusLabel,
   computeBillingSummary,
+  isManualParticipantRow,
   mergedHistorySections,
   parseMoney,
   rosterOverrideKey,
@@ -378,5 +379,49 @@ describe("computeBillingSummary", () => {
     expect(summaryB.received).toBe(70);
     expect(summaryB.discountTotal).toBe(0);
     expect(summaryB.byMethod).toEqual([{ key: "card", total: 70 }]);
+  });
+});
+
+describe("isManualParticipantRow", () => {
+  const family: AthleteFamily = {
+    id: "fam-1",
+    name: "Cohen Family",
+    members: [
+      { kind: "app", id: "user-1", name: "Dana" },
+      { kind: "app", id: "user-2", name: "Noa" },
+      { kind: "manual", id: "manual-1", name: "Tal" },
+    ],
+  };
+
+  it("files another app member's rows as app rows in a family report", () => {
+    expect(isManualParticipantRow(makeRow({ athlete_user_id: "user-2" }), family, "user-1", false)).toBe(false);
+    expect(isManualParticipantRow(makeRow({ athlete_user_id: "manual-1" }), family, "user-1", false)).toBe(true);
+  });
+
+  it("without a family, files every row that is not the picked athlete's as manual", () => {
+    expect(isManualParticipantRow(makeRow({ athlete_user_id: "user-1" }), null, "user-1", false)).toBe(false);
+    expect(isManualParticipantRow(makeRow({ athlete_user_id: "user-2" }), null, "user-1", false)).toBe(true);
+    expect(isManualParticipantRow(makeRow({ athlete_user_id: "user-1" }), null, "user-1", true)).toBe(true);
+  });
+
+  it("keeps a second member's covered session out of the family's expected total", () => {
+    // Regression: the coverage lookup is split by these app/manual ids. Filing user-2 as manual sent its covered
+    // registration to the manual lookup, so its coverage was never found and the session was charged on top of the
+    // subscription.
+    const rows = [
+      makeRow({ registration_id: "reg-1", athlete_user_id: "user-1", attended: true, max_participants: 4 }),
+      makeRow({ registration_id: "reg-2", athlete_user_id: "user-2", attended: true, max_participants: 4 }),
+    ];
+    const isManual = (r: ParticipantHistoryRow) => isManualParticipantRow(r, family, "user-1", false);
+    const appRegIds = rows.filter((r) => !isManual(r)).map((r) => r.registration_id);
+    expect(appRegIds).toEqual(["reg-1", "reg-2"]);
+    const coveredByAppLookup = new Set(appRegIds.filter((id) => id === "reg-2"));
+    const tiers: PricingRateTierRow[] = [
+      { max_participants: 4, price_ils: 45, effective_from: "2026-01-01", effective_to: null },
+    ];
+    const summary = computeBillingSummary(
+      rows, [], tiers, [], [], {}, {}, {}, isManual, undefined, undefined, coveredByAppLookup
+    );
+    expect(summary.expected).toBe(45);
   });
 });
