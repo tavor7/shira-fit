@@ -6,35 +6,36 @@ import { theme } from "../../theme";
 import { useI18n } from "../../context/I18nContext";
 import { useToast } from "../../context/ToastContext";
 import { useDiscardChangesPrompt } from "../../hooks/useDiscardChangesPrompt";
-import { supabase } from "../../lib/supabase";
+import { useSubscriptionChange } from "../../hooks/useSubscriptionChange";
 import { sessionFormStyles as sf } from "../sessionFormStyles";
 import { DateRangeFormPanel } from "../DateRangeFormPanel";
 import { PrimaryButton } from "../PrimaryButton";
-import { toISODateLocal } from "../../lib/isoDate";
-import { formatISODateFull } from "../../lib/dateFormat";
-import { SubscriptionImpactConfirmModal } from "./SubscriptionImpactConfirmModal";
-import { rpcFreezeSubscription, type SubscriptionImpact } from "../../lib/subscriptions";
-import { resumeDateFromFreezeUntil } from "../../lib/athleteSubscription";
+import { SubscriptionPreviewSheet } from "./SubscriptionPreviewSheet";
+import { addStudioDaysIso, studioTodayIso } from "../../lib/studioWeek";
 import { useScreenContentStyle } from "../../hooks/useScreenLayout";
 
+/** Freeze for a vacation: dates, then the server's preview (moved charge date, affected bookings, balance) and confirm. */
 export function FreezeSubscriptionForm({ subscriptionId }: { subscriptionId: string }) {
-  const { t, isRTL, language } = useI18n();
+  const { t, isRTL } = useI18n();
   const screenContent = useScreenContentStyle("narrow");
   const { showToast } = useToast();
   const { promptDiscardChanges, discardDialog } = useDiscardChangesPrompt(isRTL);
   const navigation = useNavigation();
 
-  const today = toISODateLocal(new Date());
+  const today = studioTodayIso();
+  // A week by default (inclusive dates), a typical vacation; a one-day freeze is rarely what is meant.
+  const defaultUntil = addStudioDaysIso(today, 6);
   const [freezeFrom, setFreezeFrom] = useState(today);
-  const [freezeUntil, setFreezeUntil] = useState(today);
-  const [submitting, setSubmitting] = useState(false);
-  const [impact, setImpact] = useState<SubscriptionImpact | null>(null);
-  const [impactOpen, setImpactOpen] = useState(false);
-
+  const [freezeUntil, setFreezeUntil] = useState(defaultUntil);
   const allowLeaveRef = useRef(false);
-  const dirty = freezeFrom !== today || freezeUntil !== today;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
+  const dirtyRef = useRef(false);
+  dirtyRef.current = freezeFrom !== today || freezeUntil !== defaultUntil;
+
+  const change = useSubscriptionChange(subscriptionId, () => {
+    showToast({ message: t("subscriptions.freeze.success"), variant: "success" });
+    allowLeaveRef.current = true;
+    router.back();
+  });
 
   useEffect(() => {
     return navigation.addListener("beforeRemove", (e) => {
@@ -52,59 +53,6 @@ export function FreezeSubscriptionForm({ subscriptionId }: { subscriptionId: str
     });
   }, [navigation, t, promptDiscardChanges]);
 
-  function confirmLeaveThen(go: () => void) {
-    if (!dirtyRef.current) {
-      allowLeaveRef.current = true;
-      go();
-      return;
-    }
-    promptDiscardChanges(
-      t("sessionForm.unsavedTitle"),
-      t("sessionForm.unsavedEditBody"),
-      { cancel: t("common.cancel"), discard: t("sessionForm.discard") },
-      () => {
-        allowLeaveRef.current = true;
-        go();
-      }
-    );
-  }
-
-  async function runFreeze(confirmed: boolean) {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      const res = await rpcFreezeSubscription(supabase, subscriptionId, freezeFrom, freezeUntil, confirmed);
-      if (!res.ok) {
-        const msg = res.error === "freeze_overlap" ? t("subscriptions.freeze.overlap") : t("subscriptions.genericError");
-        showToast({ message: msg, variant: "error" });
-        return;
-      }
-      if (res.action === "preview") {
-        setImpact(res.impact ?? null);
-        setImpactOpen(true);
-        return;
-      }
-      const resumeDate = freezeUntil ? resumeDateFromFreezeUntil(freezeUntil) : null;
-      showToast({
-        message: t("subscriptions.freeze.success"),
-        detail:
-          resumeDate && res.next_billing_date
-            ? t("subscriptions.freeze.successDetail")
-                .replace("{resume}", formatISODateFull(resumeDate, language))
-                .replace("{billing}", formatISODateFull(res.next_billing_date, language))
-            : undefined,
-        variant: "success",
-      });
-      setImpactOpen(false);
-      allowLeaveRef.current = true;
-      router.back();
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   return (
     <>
       <ScrollView contentContainerStyle={[sf.content, screenContent]} style={sf.screen} keyboardShouldPersistTaps="handled">
@@ -118,30 +66,30 @@ export function FreezeSubscriptionForm({ subscriptionId }: { subscriptionId: str
               end={freezeUntil}
               onStartChange={setFreezeFrom}
               onEndChange={setFreezeUntil}
-              minimumEnd={freezeFrom ? new Date(freezeFrom) : undefined}
+              minimumEnd={freezeFrom ? new Date(`${freezeFrom}T12:00:00`) : undefined}
             />
           </View>
-
           <View style={styles.footer}>
-            <PrimaryButton label={t("subscriptions.freeze.submit")} onPress={() => void runFreeze(false)} loading={submitting} loadingLabel={t("common.loading")} />
-            <Pressable
-              onPress={() => confirmLeaveThen(() => router.back())}
-              style={({ pressed }) => [styles.secondaryAction, pressed && { opacity: 0.85 }]}
-              accessibilityRole="button"
-              accessibilityLabel={t("common.cancel")}
-            >
+            <PrimaryButton
+              label={t("subscriptions.preview.checkAndContinue")}
+              onPress={() => void change.start({ kind: "freeze", freeze_from: freezeFrom, freeze_until: freezeUntil })}
+              loading={change.busy && !change.open}
+              loadingLabel={t("common.loading")}
+            />
+            <Pressable onPress={() => router.back()} style={styles.secondaryAction} accessibilityRole="button">
               <Text style={styles.secondaryActionTxt}>{t("common.cancel")}</Text>
             </Pressable>
           </View>
         </View>
       </ScrollView>
-      <SubscriptionImpactConfirmModal
-        visible={impactOpen}
-        action="freeze"
-        impact={impact}
-        busy={submitting}
-        onCancel={() => setImpactOpen(false)}
-        onConfirm={() => void runFreeze(true)}
+      <SubscriptionPreviewSheet
+        visible={change.open}
+        preview={change.preview}
+        busy={change.busy}
+        notice={change.notice}
+        confirmLabel={t("subscriptions.freeze.submit")}
+        onCancel={change.close}
+        onConfirm={(a) => void change.confirm(a)}
       />
       {discardDialog}
     </>

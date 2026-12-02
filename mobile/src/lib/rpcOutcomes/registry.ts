@@ -47,6 +47,19 @@ export const CODE_BEARING_KEYS: Readonly<Record<string, readonly string[]>> = {
  * its result. Resolution follows the chain transitively. Every entry is checked against the real call graph.
  */
 export const DELEGATES: Readonly<Record<string, readonly string[]>> = {
+  // Subscription redesign (20261203100000): previews and applies run the existing mutations and return their result.
+  _subscription_apply_change: [
+    "change_subscription_billing_day",
+    "correct_last_subscription_change",
+    "create_subscription",
+    "delete_subscription_with_future_registrations",
+    "edit_subscription_version",
+    "freeze_subscription",
+    "stop_subscription_with_future_registrations",
+    "unfreeze_subscription",
+  ],
+  apply_subscription_change: ["_subscription_apply_change", "preview_subscription_change"],
+  record_account_payment_v2: ["record_subscription_payment"],
   coach_add_athlete: ["_coach_add_athlete_core"],
   copy_subscription_terms_version_to_draft: ["save_subscription_terms_draft"],
   create_document_with_payment: ["set_registration_attendance", "set_manual_participant_attendance"],
@@ -74,6 +87,13 @@ export const DELEGATES: Readonly<Record<string, readonly string[]>> = {
  * emitters must be reviewed as relay vs consumed. Several of these are known follow-ups (see README "Open follow-ups").
  */
 export const CONSUMED_CALLS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  _subscription_apply_change: { subscription_delete_impact: "read for its fingerprint and the upcoming bookings to confirm; never relayed" },
+  preview_subscription_change: {
+    subscription_delete_impact: "shown to the manager as delete_impact; its codes are not relayed",
+    _subscription_apply_change: "run inside a rolled-back block; a refusal is returned as blocked.code for display, never as the preview's own error",
+  },
+  change_subscription_billing_day: { subscription_generate_or_correct_billing_period: "result discarded (PERFORM)" },
+  correct_last_subscription_change: { subscription_generate_or_correct_billing_period: "result discarded (PERFORM)" },
   _coach_add_athlete_core: { subscription_reserve_or_reject: "decision record; only a RAISE can escape (defensive ones, and subscription_terms_required)" },
   _subscription_resolve_future_registrations: {
     manager_remove_athlete: "result discarded (PERFORM); the nested is_manager check is already true (same already-verified manager caller) and not_active is impossible here (the resolver's own query filters to status='active' under FOR UPDATE)",
@@ -153,6 +173,44 @@ export const DYNAMIC_ERROR_SITES: Readonly<Record<string, readonly string[]>> = 
  * (technical / uncertain / overrides) so that a reviewer sees the evidence next to the decision.
  */
 export const OPERATION_RULES: Readonly<Record<string, Readonly<Record<string, RuleEntry>>>> = {
+  _subscription_apply_change: {
+    unsupported_change: [T, "Only reachable through preview/apply_subscription_change with a change kind the app never sends; a client bug, not a user outcome."],
+  },
+  apply_subscription_change: {
+    preview_stale: [B, "The subscription changed between the preview the manager saw and the confirmation; the fresh preview is returned and shown again."],
+  },
+  preview_subscription_change: {
+    subscription_not_found: [B, "Stale reference: the subscription was deleted since the screen loaded."],
+  },
+  change_subscription_billing_day: {
+    invalid_anchor_day: V,
+    switch_date_required: V,
+    no_current_version: B,
+    subscription_ended: B,
+    later_change_pending: B,
+    no_current_period: B,
+    switch_date_not_billing_day: V,
+    switch_date_out_of_range: V,
+    switch_date_in_freeze: [B, "R4: a switch date inside a freeze is refused; the freeze dates are returned for the message."],
+  },
+  correct_last_subscription_change: {
+    invalid_price: V,
+    no_current_version: B,
+    no_change_to_correct: B,
+    subscription_ended: B,
+    no_current_period: B,
+    correction_window_passed: [B, "D6: only the current or previous billing period can be corrected."],
+    correction_before_previous_change: V,
+    correction_after_next_charge: V,
+    correction_overlaps_freeze: B,
+    invalid_allowance: V,
+    correction_receipt_protected: [B, "R3: a correction that would change coverage of a session with a receipt is refused and rolled back."],
+  },
+  record_account_payment_v2: {
+    invalid_amount: V,
+    invalid_payment_method: V,
+    invalid_subscription: V,
+  },
   _session_availability_outbox_process: {
     internal: [T, "Internal, cron-only function with no app-visible caller; its own outer exception handler's generic fallback, never a client outcome."],
   },
@@ -320,6 +378,7 @@ export const OPERATION_RULES: Readonly<Record<string, Readonly<Record<string, Ru
     draft_changed: [B, "The draft was saved again after the manager loaded it; the screen reloads instead of deleting newer text (optimistic concurrency, expected)."],
   },
   edit_subscription_version: {
+    client_update_required: [B, "D8: a screen opened before unlimited allowances existed sends allowances without the unlimited flag; saving it on an unlimited subscription is refused instead of silently dropping the flag."],
     concurrent_modification: [U, "edit_subscription_version holds the subscription admin advisory lock, so a 0-row guarded UPDATE means either a writer that bypasses the lock or a purely defensive branch. Needs implementation review."],
     effective_from_before_current_version: B,
     effective_from_required: V,

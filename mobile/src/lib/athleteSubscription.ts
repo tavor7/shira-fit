@@ -24,6 +24,8 @@ export type AthleteWeeklyUsageRow = {
   /** Sessions in that week NOT covered by the subscription (charged as regular sessions after the athlete confirmed).
    * Absent from servers older than 20261014150000. */
   extra?: number;
+  /** Unlimited weekly sessions for this tier (D8); limits are then meaningless and used is still counted. */
+  unlimited?: boolean;
 };
 
 /** The immediately following Sunday-Saturday studio week (get_my_subscription.next_week). */
@@ -88,6 +90,8 @@ export type AthleteTierUsage = {
   exhausted: boolean;
   /** Extra (charged) sessions that week, beyond / outside the subscription. */
   extra: number;
+  /** Present (true) only for an unlimited tier. */
+  unlimited?: boolean;
 };
 
 /** How next week should be presented. Never shows quota when the subscription won't be usable that week. */
@@ -138,6 +142,9 @@ export function buildNextWeekViewModel(next: AthleteNextWeekSummary | undefined)
 }
 
 export function tierUsageFromRow(row: AthleteWeeklyUsageRow): AthleteTierUsage {
+  if (row.unlimited) {
+    return { tier: row.tier, weeklyLimit: row.used, used: row.used, remaining: 0, exhausted: false, extra: Math.max(0, row.extra ?? 0), unlimited: true };
+  }
   const remaining = Math.max(0, row.effective_weekly_limit - row.used);
   return {
     tier: row.tier,

@@ -16,7 +16,8 @@ import {
   type SessionPaymentMethodKey,
 } from "../lib/paymentMethod";
 import { rowFlipFor } from "../lib/layoutDirection";
-import { generateClientRequestId, rpcRecordSubscriptionPayment, rpcSubscriptionPaymentTarget } from "../lib/subscriptions";
+import { generateClientRequestId, rpcSubscriptionPaymentTarget } from "../lib/subscriptions";
+import { fetchPaymentLinkPreview, recordAccountPayment } from "../lib/subscriptionChanges";
 
 /**
  * "Discount" is recorded through the separate AddDiscountModal, not offered as a chip
@@ -59,6 +60,8 @@ type Props = {
   editPayment?: AccountPaymentEdit | null;
   /** Family billing: optional field for who physically paid. */
   showPayerName?: boolean;
+  /** Pre-fills a new payment's amount (e.g. what the account owes); editable. */
+  defaultAmountIls?: number | null;
   onSaved: () => void | Promise<void>;
 };
 
@@ -70,6 +73,7 @@ export function AddAccountPaymentModal({
   payeeLabel,
   editPayment,
   showPayerName = false,
+  defaultAmountIls,
   onSaved,
 }: Props) {
   const { language, t, isRTL } = useI18n();
@@ -99,7 +103,10 @@ export function AddAccountPaymentModal({
   // must deliberately choose (see modal docstring above). Meaningless (and never shown) when no
   // subscription is eligible -- performSave then always takes the general-payment path regardless
   // of this value.
-  const [paymentPurpose, setPaymentPurpose] = useState<"subscription" | "general" | null>(null);
+  // "auto" (default): the server links the payment to the subscription only when it can only be for it (R2); the manager
+  // can still choose explicitly.
+  const [paymentPurpose, setPaymentPurpose] = useState<"auto" | "subscription" | "general">("auto");
+  const [autoLinks, setAutoLinks] = useState<boolean | null>(null);
   const clientRequestIdRef = useRef(generateClientRequestId());
 
   // Which subscription a payment on this date can be recorded against, as decided by the server's own rule
@@ -130,7 +137,7 @@ export function AddAccountPaymentModal({
         // The athlete/date changed and eligibility flipped (became ineligible, became eligible, or
         // switched to a different subscription) -- never leave a stale choice standing against a
         // selection it was never made against. The manager must re-decide.
-        if (prev !== eligibleId) setPaymentPurpose(null);
+        if (prev !== eligibleId) setPaymentPurpose("auto");
         return eligibleId;
       });
       setEligibilityLoading(false);
@@ -142,7 +149,7 @@ export function AddAccountPaymentModal({
 
   useEffect(() => {
     if (!visible) return;
-    setPaymentPurpose(null);
+    setPaymentPurpose("auto");
     clientRequestIdRef.current = generateClientRequestId();
     if (editPayment) {
       const rawAmt = editPayment.amount_ils;
@@ -153,14 +160,30 @@ export function AddAccountPaymentModal({
       setPayerName((editPayment.payer_name ?? "").trim());
       setPaidAt(editPayment.paid_at.trim());
     } else {
-      setAmount("");
+      setAmount(defaultAmountIls && defaultAmountIls > 0 ? String(defaultAmountIls) : "");
       setNote("");
       setPayerName("");
       setMethod("cash");
       setPaidAt(toISODateLocal(new Date()));
     }
     setBusy(false);
-  }, [visible, payeeId, editPayment?.id]);
+  }, [visible, payeeId, editPayment?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- defaultAmountIls is read once per opening
+
+  // What "automatic" will do for this amount, method and date (server rule, read only).
+  useEffect(() => {
+    const amt = Number.parseFloat(amount.replace(",", ".").trim());
+    if (!visible || isEdit || !activeSubscriptionId || !Number.isFinite(amt) || amt <= 0) {
+      setAutoLinks(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchPaymentLinkPreview(supabase, payeeId, payeeIsManual, amt, method, paidAt.trim() || null).then((r) => {
+      if (!cancelled) setAutoLinks(r ? r.auto_link_subscription_id != null : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, isEdit, activeSubscriptionId, amount, method, paidAt, payeeId, payeeIsManual]);
 
   // Only offer the "discount" chip when editing a payment that's already a discount —
   // never for a brand-new entry (use AddDiscountModal for that).
@@ -194,10 +217,6 @@ export function AddAccountPaymentModal({
     }
     if (!payeeId.trim()) {
       showError(t("common.error"));
-      return;
-    }
-    if (showPurposeChoice && paymentPurpose === null) {
-      showError(t("billing.pickPaymentPurpose"));
       return;
     }
     if (await hasLaterIssuedReceipt(paidAt.trim())) {
@@ -235,14 +254,17 @@ export function AddAccountPaymentModal({
     // Explicit opt-in subscription payment: reuse the same manager-only, server-validated RPC
     // Subscription Detail's AddSubscriptionPaymentModal uses, rather than a second accounting
     // path -- the backend, not this toggle, is what actually enforces the subscription-id link.
-    if (!isEdit && paymentPurpose === "subscription" && activeSubscriptionId) {
+    if (!isEdit) {
       try {
-        const res = await rpcRecordSubscriptionPayment(supabase, activeSubscriptionId, {
+        const res = await recordAccountPayment(supabase, {
+          payeeId,
+          payeeIsManual,
           amountIls: amt,
-          paymentMethod: method,
+          method,
           payerName: showPayerName ? payerName.trim() || null : null,
           note: note.trim() || null,
           paidAt: paidAt.trim(),
+          link: paymentPurpose === "subscription" && activeSubscriptionId ? activeSubscriptionId : paymentPurpose === "general" ? "none" : "auto",
           clientRequestId: clientRequestIdRef.current,
         });
         setBusy(false);
@@ -260,7 +282,14 @@ export function AddAccountPaymentModal({
         }
       } catch (e) {
         setBusy(false);
-        showError(e instanceof Error ? e.message : t("subscriptions.genericError"));
+        const m = e instanceof Error ? e.message : "";
+        showError(
+          m.includes("account_disabled_payee")
+            ? t("profile.accountDisabledPaymentHint")
+            : m.includes("account_payment_locked_receipt_issued")
+              ? t("billing.cannotModifyPaymentMessage")
+              : t("subscriptions.genericError")
+        );
         return;
       }
       setSuccess(true);
@@ -389,6 +418,21 @@ export function AddAccountPaymentModal({
             <Text style={[styles.label, isRTL && styles.rtlText]}>{t("billing.paymentPurposeLabel")}</Text>
             <View style={[styles.subPayChoiceRow, rowFlipFor(isRTL) && styles.subPayChoiceRowRtl]}>
               <Pressable
+                onPress={() => setPaymentPurpose("auto")}
+                disabled={busy}
+                style={({ pressed }) => [
+                  styles.subPayChoiceOption,
+                  paymentPurpose === "auto" && styles.subPayChoiceOptionOn,
+                  pressed && { opacity: 0.9 },
+                ]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: paymentPurpose === "auto" }}
+              >
+                <Text style={[styles.subPayChoiceTxt, paymentPurpose === "auto" && styles.subPayChoiceTxtOn]}>
+                  {t("billing.paymentPurposeAuto")}
+                </Text>
+              </Pressable>
+              <Pressable
                 onPress={() => setPaymentPurpose("general")}
                 disabled={busy}
                 style={({ pressed }) => [
@@ -419,8 +463,10 @@ export function AddAccountPaymentModal({
                 </Text>
               </Pressable>
             </View>
-            {paymentPurpose === null ? (
-              <Text style={[styles.subPayToggleHint, isRTL && styles.rtlText]}>{t("billing.pickPaymentPurpose")}</Text>
+            {paymentPurpose === "auto" && autoLinks !== null ? (
+              <Text style={[styles.subPayToggleHint, isRTL && styles.rtlText]}>
+                {t(autoLinks ? "billing.paymentAutoLinks" : "billing.paymentAutoGeneral")}
+              </Text>
             ) : paymentPurpose === "subscription" ? (
               <Text style={[styles.subPayToggleHint, isRTL && styles.rtlText]}>{t("billing.isSubscriptionPaymentHint")}</Text>
             ) : null}

@@ -7,6 +7,11 @@ export function studioTodayIso(now = new Date()): string {
   return now.toLocaleDateString("en-CA", { timeZone: STUDIO_TZ });
 }
 
+/** A studio calendar date plus N days (pure calendar arithmetic). */
+export function addStudioDaysIso(iso: string, days: number): string {
+  return addDaysIso(iso, days);
+}
+
 function addDaysIso(iso: string, days: number): string {
   const [y, mo, d] = iso.split("-").map((x) => parseInt(x, 10));
   const cal = new Date(y, mo - 1, d, 12, 0, 0, 0);
