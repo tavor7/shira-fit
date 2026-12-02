@@ -14,7 +14,10 @@ import { PrimaryButton } from "../PrimaryButton";
 import { PayeePickerModal, type PayeePickerRow } from "../PayeePickerModal";
 import { formatISODateFull } from "../../lib/dateFormat";
 import { studioTodayIso } from "../../lib/studioWeek";
-import { AllowancesEditor } from "./AllowancesEditor";
+import { SubscriptionPreviewSheet } from "./SubscriptionPreviewSheet";
+import { useSubscriptionChange } from "../../hooks/useSubscriptionChange";
+import { fetchAccountSummary, fetchPotentialDuplicates, type DuplicateMatch } from "../../lib/subscriptionChanges";
+import { WeeklySessionsPicker } from "./WeeklySessionsPicker";
 import { SegmentedChoice } from "../SegmentedChoice";
 import {
   durationMatchingEndDate,
@@ -37,7 +40,8 @@ import { pluralKey } from "../../lib/pluralKey";
 import {
   emptyWeeklyLimits,
   generateClientRequestId,
-  rpcCreateSubscription,
+  rpcGetSubscriptionDetail,
+  withUnlimited,
   validateCreateSubscriptionInput,
   type WeeklyLimits,
 } from "../../lib/subscriptions";
@@ -64,7 +68,7 @@ const DURATION_LABEL_KEYS: Record<SubscriptionDurationMonths, string> = {
  * sections, footer save + secondary cancel link, discard-changes guard on back navigation) rather
  * than a modal popup — this app presents every creation flow as a screen, not a sheet.
  */
-export function CreateSubscriptionForm() {
+export function CreateSubscriptionForm({ renewFromId }: { renewFromId?: string } = {}) {
   const { t, language, isRTL } = useI18n();
   const screenContent = useScreenContentStyle("narrow");
   const { showToast } = useToast();
@@ -80,18 +84,89 @@ export function CreateSubscriptionForm() {
   const [noEndDate, setNoEndDate] = useState(true);
   const [endDate, setEndDate] = useState("");
   const [duration, setDuration] = useState<DurationChoice | null>(null);
-  const [allowances, setAllowances] = useState<WeeklyLimits>(emptyWeeklyLimits());
+  const [allowances, setAllowances] = useState<WeeklyLimits>(() => ({ ...emptyWeeklyLimits(), group: 2 }));
   const [priceDefaults, setPriceDefaults] = useState<GroupPriceDefaults>({});
   const [errors, setErrors] = useState<Set<string>>(new Set());
-  const [submitting, setSubmitting] = useState(false);
   const [recordInitialPayment, setRecordInitialPayment] = useState(false);
   const [initialPaymentAmount, setInitialPaymentAmount] = useState("");
   const [initialPaymentMethod, setInitialPaymentMethod] = useState<SessionPaymentMethodKey>("cash");
   const [initialPaymentPayerName, setInitialPaymentPayerName] = useState("");
   // Stable for this submit attempt and any of its retries, so a duplicate tap never double-records.
   const clientRequestIdRef = useRef(generateClientRequestId());
-
   const allowLeaveRef = useRef(false);
+  // Billing day (D1): the start date's day unless the manager picks another one.
+  const [customAnchor, setCustomAnchor] = useState(false);
+  const [anchorText, setAnchorText] = useState("");
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [accountBalance, setAccountBalance] = useState<number | null>(null);
+  const startDayOfMonth = /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? Number(startDate.slice(8, 10)) : null;
+  const anchorParsed = Number.parseInt(anchorText, 10);
+  const anchorDay = Number.isInteger(anchorParsed) && anchorParsed >= 1 && anchorParsed <= 31 ? anchorParsed : null;
+
+  const change = useSubscriptionChange(null, (result) => {
+    const newId = result?.subscription_id as string | undefined;
+    void (async () => {
+      let awaitingTerms = false;
+      if (newId) {
+        try {
+          const statuses = await rpcGetSubscriptionTermsStatus(supabase, [newId]);
+          awaitingTerms = statuses[newId]?.status === "pending";
+        } catch {
+          // informational only; the detail screen shows the status too
+        }
+      }
+      showToast({
+        message: t(renewFromId ? "subscriptions.reactivate.success" : awaitingTerms ? "subscriptions.create.successAwaitingTerms" : "subscriptions.create.success"),
+        variant: "success",
+      });
+      allowLeaveRef.current = true;
+      router.replace(newId ? `/(app)/manager/subscriptions/${newId}` : "/(app)/manager/subscriptions");
+    })();
+  });
+
+  // Who is being picked: existing debt on the account, and possible duplicate people (D9, a warning only).
+  useEffect(() => {
+    let cancelled = false;
+    setDuplicates([]);
+    setAccountBalance(null);
+    if (!payee) return;
+    const manual = payee.kind === "manual";
+    void fetchPotentialDuplicates(supabase, payee.id, manual).then((m) => {
+      if (!cancelled) setDuplicates(m);
+    });
+    void fetchAccountSummary(supabase, payee.id, manual).then((s) => {
+      if (!cancelled) setAccountBalance(s?.balance ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [payee]);
+
+  // Renewal (D7): the previous subscription's terms, editable.
+  useEffect(() => {
+    if (!renewFromId) return;
+    let cancelled = false;
+    void (async () => {
+      const res = await rpcGetSubscriptionDetail(supabase, renewFromId);
+      if (cancelled || !res.ok) return;
+      const latest = [...res.versions].sort((a, b) => a.version_no - b.version_no).pop();
+      const sub = res.subscription;
+      const table = sub.payee_is_manual ? "manual_participants" : "profiles";
+      const { data } = await supabase.from(table).select("full_name").eq(sub.payee_is_manual ? "id" : "user_id", sub.payee_id).maybeSingle();
+      if (cancelled) return;
+      setPayee({ kind: sub.payee_is_manual ? "manual" : "app", id: sub.payee_id, full_name: (data as { full_name?: string } | null)?.full_name ?? "" } as PayeePickerRow);
+      if (latest) {
+        setPriceField({ text: formatPriceInput(latest.monthly_price_ils), source: "manual" });
+        setAllowances({ ...emptyWeeklyLimits(), ...withUnlimited(latest.allowances, latest.unlimited_tiers) });
+        setCustomAnchor(true);
+        setAnchorText(String(latest.anchor_day));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [renewFromId]);
+
   const formSerialized = useMemo(
     () => JSON.stringify({ payeeId: payee?.id ?? "", price, startDate, noEndDate, endDate, allowances }),
     [payee, price, startDate, noEndDate, endDate, allowances]
@@ -218,46 +293,37 @@ export function CreateSubscriptionForm() {
     ]
   );
 
-  async function submit() {
-    if (submitting) return; // duplicate-submit protection
+  function submit() {
     const problems = validateCreateSubscriptionInput(input);
     const errSet = new Set(problems.map((p) => p.field));
     if (recordInitialPayment && (!Number.isFinite(initialPaymentAmountNum) || initialPaymentAmountNum <= 0)) {
       errSet.add("initialPaymentAmount");
     }
+    if (customAnchor && anchorDay === null) errSet.add("anchorDay");
     if (errSet.size > 0) {
       setErrors(errSet);
       return;
     }
     setErrors(new Set());
-    setSubmitting(true);
-    try {
-      const res = await rpcCreateSubscription(supabase, { ...input, initialPaymentClientRequestId: clientRequestIdRef.current });
-      if (!res.ok) {
-        const msg = res.error === "conflicting_active_subscription" ? t("subscriptions.create.conflict") : t("subscriptions.genericError");
-        showToast({ message: msg, variant: "error" });
-        return;
-      }
-      let awaitingTerms = false;
-      try {
-        const statuses = await rpcGetSubscriptionTermsStatus(supabase, [res.subscription_id]);
-        awaitingTerms = statuses[res.subscription_id]?.status === "pending";
-      } catch {
-        // informational only; the detail screen shows the status too
-      }
-      showToast({
-        message: t(awaitingTerms ? "subscriptions.create.successAwaitingTerms" : "subscriptions.create.success"),
-        variant: "success",
-      });
-      allowLeaveRef.current = true;
-      router.replace(`/(app)/manager/subscriptions/${res.subscription_id}`);
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setSubmitting(false);
-    }
+    // The server creates it inside a rolled-back preview first (first charge, covered bookings), then for real on confirm.
+    void change.start({
+      kind: "create",
+      payee_id: input.payeeId,
+      payee_is_manual: input.payeeIsManual,
+      price: input.monthlyPriceIls,
+      start_date: input.startDate,
+      end_date: input.endDate,
+      anchor_day: customAnchor ? anchorDay : null,
+      allowances: input.allowances,
+      initial_payment_amount: input.initialPayment?.amountIls ?? null,
+      initial_payment_method: input.initialPayment?.paymentMethod ?? null,
+      initial_payment_payer_name: input.initialPayment?.payerName ?? null,
+      request_id: clientRequestIdRef.current,
+      renewed_from: renewFromId ?? null,
+    });
   }
 
+  const anchorShown = customAnchor && anchorDay !== null ? anchorDay : startDayOfMonth;
   const summaryLine = payee && Number.isFinite(priceNum) && priceNum >= 0
     ? t("subscriptions.create.summaryLine")
         .replace("{name}", payee.full_name)
@@ -275,20 +341,74 @@ export function CreateSubscriptionForm() {
               label={payee ? payee.full_name : t("subscriptions.create.pickPayee")}
               onPress={() => setPayeePickerOpen(true)}
               variant="ghost"
+              disabled={!!renewFromId}
             />
             {errors.has("payee") ? <Text style={[sf.error, isRTL && styles.rtlText]}>{t("subscriptions.errPayeeRequired")}</Text> : null}
+            {accountBalance != null && accountBalance !== 0 ? (
+              <Text style={[styles.payeeNote, isRTL && styles.rtlText]}>
+                {accountBalance > 0
+                  ? t("subscriptions.create.existingDebt").replace("{amount}", displayMoney(accountBalance))
+                  : t("subscriptions.create.existingCredit").replace("{amount}", displayMoney(-accountBalance))}
+              </Text>
+            ) : null}
+            {duplicates.length ? (
+              <View style={styles.duplicateBox} accessibilityRole="alert">
+                {duplicates.map((d) => (
+                  <Text key={d.id} style={[styles.duplicateText, isRTL && styles.rtlText]}>
+                    {t(d.live_subscription_id ? "subscriptions.create.duplicateWithSubscription" : "subscriptions.create.duplicate")
+                      .replace("{name}", d.name)
+                      .replace("{kind}", t(d.kind === "manual" ? "subscriptions.create.duplicateManual" : "subscriptions.create.duplicateApp"))
+                      .replace("{match}", t(d.phone_match ? "subscriptions.create.matchPhone" : "subscriptions.create.matchName"))}
+                  </Text>
+                ))}
+                <Text style={[styles.duplicateHint, isRTL && styles.rtlText]}>{t("subscriptions.create.duplicateHint")}</Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={sf.card}>
             <Text style={[sf.cardTitle, isRTL && styles.rtlText]}>{t("subscriptions.create.allowancesLabel")}</Text>
-            <Text style={[sf.sectionHint, isRTL && sf.sectionHintRtl]}>{t("subscriptions.create.allowancesHint")}</Text>
-            <AllowancesEditor value={allowances} onChange={setAllowances} label="" />
+            <WeeklySessionsPicker value={allowances} onChange={setAllowances} />
           </View>
 
           <View style={sf.card}>
             <Text style={[sf.cardTitle, isRTL && styles.rtlText]}>{t("subscriptions.datesTitle")}</Text>
             <DatePickerField appearance="embedded" label={t("subscriptions.create.startDateLabel")} value={startDate} onChange={onStartDateChange} />
             {errors.has("startDate") ? <Text style={[sf.error, isRTL && styles.rtlText]}>{t("subscriptions.errStartDateInvalid")}</Text> : null}
+
+            <View style={[styles.toggleRow, styles.spaced, rowFlipFor(isRTL) && styles.toggleRowRtl]}>
+              <Text style={[sf.label, isRTL && sf.labelRtl, styles.flexLabel]}>
+                {anchorShown != null ? t("subscriptions.create.billingDayLine").replace("{day}", String(anchorShown)) : t("subscriptions.detail.billingDay")}
+              </Text>
+              <AppSwitch
+                value={customAnchor}
+                onValueChange={(v) => {
+                  setCustomAnchor(v);
+                  if (v && !anchorText && startDayOfMonth) setAnchorText(String(startDayOfMonth));
+                }}
+                accessibilityLabel={t("subscriptions.create.customBillingDay")}
+              />
+            </View>
+            <Text style={[sf.sectionHint, isRTL && sf.sectionHintRtl, styles.priceHint]}>{t("subscriptions.create.customBillingDay")}</Text>
+            {customAnchor ? (
+              <View style={styles.spaced}>
+                <TextInput
+                  value={anchorText}
+                  onChangeText={(v) => setAnchorText(v.replace(/[^0-9]/g, "").slice(0, 2))}
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  placeholder="1–31"
+                  accessibilityLabel={t("subscriptions.detail.billingDay")}
+                  style={[sf.control, sf.controlInput, isRTL && styles.rtlInput]}
+                />
+                {errors.has("anchorDay") || (anchorText && anchorDay === null) ? (
+                  <Text style={[sf.error, isRTL && styles.rtlText]}>{t("subscriptions.billingDay.invalidDay")}</Text>
+                ) : null}
+                {anchorDay !== null && anchorDay !== startDayOfMonth ? (
+                  <Text style={[sf.sectionHint, isRTL && sf.sectionHintRtl, styles.priceHint]}>{t("subscriptions.create.firstPeriodProrated")}</Text>
+                ) : null}
+              </View>
+            ) : null}
 
             <View style={[styles.toggleRow, styles.spaced, rowFlipFor(isRTL) && styles.toggleRowRtl]}>
               <Text style={[sf.label, isRTL && sf.labelRtl]}>{t("subscriptions.create.noEndDateToggle")}</Text>
@@ -437,7 +557,7 @@ export function CreateSubscriptionForm() {
             <PrimaryButton
               label={t("subscriptions.create.submit")}
               onPress={() => void submit()}
-              loading={submitting}
+              loading={change.busy && !change.open}
               loadingLabel={t("common.loading")}
             />
             <Pressable
@@ -452,6 +572,15 @@ export function CreateSubscriptionForm() {
         </View>
       </ScrollView>
       <PayeePickerModal visible={payeePickerOpen} onClose={() => setPayeePickerOpen(false)} onSelect={setPayee} />
+      <SubscriptionPreviewSheet
+        visible={change.open}
+        preview={change.preview}
+        busy={change.busy}
+        notice={change.notice}
+        confirmLabel={t(renewFromId ? "subscriptions.reactivate.submit" : "subscriptions.create.submit")}
+        onCancel={change.close}
+        onConfirm={(a) => void change.confirm(a)}
+      />
       {discardDialog}
     </>
   );
@@ -475,6 +604,11 @@ const styles = StyleSheet.create({
   secondaryActionTxt: { color: theme.colors.textMuted, fontWeight: "800" },
   rtlText: { textAlign: "right" },
   rtlInput: { textAlign: "right" },
+  flexLabel: { flexShrink: 1, marginBottom: 0 },
+  payeeNote: { marginTop: theme.spacing.sm, fontSize: 13, fontWeight: "700", color: theme.colors.text },
+  duplicateBox: { marginTop: theme.spacing.sm, padding: 10, borderRadius: theme.radius.md, backgroundColor: theme.colors.warningBg, gap: 4 },
+  duplicateText: { fontSize: 13, fontWeight: "700", color: theme.colors.text, lineHeight: 19 },
+  duplicateHint: { fontSize: 12, fontWeight: "600", color: theme.colors.textMuted },
   methodRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
   methodChip: {
     paddingVertical: 8,

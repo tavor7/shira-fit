@@ -14,9 +14,23 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export const SUBSCRIPTION_TIERS = ["personal", "pair", "trio", "quartet", "quintet", "sextet", "group"] as const;
 export type SubscriptionTier = (typeof SUBSCRIPTION_TIERS)[number];
 
-export type AllowanceInput = { tier: SubscriptionTier; weekly_limit: number };
+export type AllowanceInput = { tier: SubscriptionTier; weekly_limit: number; unlimited: boolean };
 
 export type WeeklyLimits = Partial<Record<SubscriptionTier, number>>;
+
+/** In a WeeklyLimits draft only: the tier is unlimited (D8). Sent to the server as { weekly_limit: 0, unlimited: true }, never as a number. */
+export const UNLIMITED = -1;
+
+export function isUnlimited(n: number | undefined): boolean {
+  return n === UNLIMITED;
+}
+
+/** Server allowances (numbers) plus its unlimited_tiers list, as one draft record. */
+export function withUnlimited(allowances: WeeklyLimits | null | undefined, unlimitedTiers: readonly string[] | null | undefined): WeeklyLimits {
+  const out: WeeklyLimits = { ...(allowances ?? {}) };
+  for (const tier of unlimitedTiers ?? []) out[tier as SubscriptionTier] = UNLIMITED;
+  return out;
+}
 
 export type SubscriptionListRow = {
   subscription_id: string;
@@ -37,6 +51,8 @@ export type SubscriptionListRow = {
   next_billing_date: string | null;
   is_frozen: boolean;
   current_weekly_limits: WeeklyLimits;
+  /** Tiers with unlimited weekly sessions (absent from older servers). */
+  unlimited_tiers?: SubscriptionTier[];
 };
 
 export type SubscriptionHistoryRow = {
@@ -70,6 +86,7 @@ export type SubscriptionVersionRow = {
   created_at: string;
   display_status: string;
   allowances: WeeklyLimits;
+  unlimited_tiers?: SubscriptionTier[];
 };
 
 export type SubscriptionFreezeRow = {
@@ -128,6 +145,7 @@ export type SubscriptionWeeklyUsageRow = {
   effective_weekly_limit: number;
   used: number;
   extra: number;
+  unlimited?: boolean;
 };
 
 export type SubscriptionWeeklyUsage = {
@@ -193,7 +211,13 @@ export type RpcOutcome<T> = RpcResult<T> | RpcError;
 /** Convert an allowances record (from server jsonb) into the fixed 7-tier array the create/edit
  * RPCs expect, defaulting any missing tier to 0 — never invents a non-zero default. */
 export function allowancesRecordToArray(record: WeeklyLimits): AllowanceInput[] {
-  return SUBSCRIPTION_TIERS.map((tier) => ({ tier, weekly_limit: Math.max(0, Math.trunc(record[tier] ?? 0)) }));
+  // Always sends the unlimited key: the server refuses a save without it on an unlimited subscription (old screens).
+  return SUBSCRIPTION_TIERS.map((tier) => {
+    const v = record[tier] ?? 0;
+    return isUnlimited(v)
+      ? { tier, weekly_limit: 0, unlimited: true }
+      : { tier, weekly_limit: Math.max(0, Math.trunc(v)), unlimited: false };
+  });
 }
 
 /** Empty (all-zero) allowance draft, used when starting a new create form. */
@@ -209,6 +233,8 @@ export type CreateSubscriptionInput = {
   monthlyPriceIls: number;
   startDate: string; // YYYY-MM-DD
   endDate: string | null; // null => no end date
+  /** Billing day of the month (1–31); null = the start date's day. */
+  anchorDay?: number | null;
   allowances: WeeklyLimits;
   /** Optional initial payment recorded in the same transaction as the subscription. clientRequestId
    * is deliberately NOT part of this (it typically lives in a ref read only at submit time, and a
@@ -392,7 +418,7 @@ export function validateCreateSubscriptionInput(input: CreateSubscriptionInput):
   }
   for (const tier of SUBSCRIPTION_TIERS) {
     const v = input.allowances[tier] ?? 0;
-    if (!Number.isFinite(v) || v < 0 || !Number.isInteger(v)) {
+    if (!isUnlimited(v) && (!Number.isFinite(v) || v < 0 || !Number.isInteger(v))) {
       errors.push({ field: `allowance_${tier}`, messageKey: "subscriptions.errAllowanceInvalid" });
     }
   }
@@ -468,7 +494,7 @@ export async function rpcCreateSubscription(
     p_monthly_price_ils: input.monthlyPriceIls,
     p_start_date: input.startDate,
     p_end_date: input.endDate,
-    p_anchor_day: null,
+    p_anchor_day: input.anchorDay ?? null,
     p_allowances: allowancesRecordToArray(input.allowances),
     p_initial_payment_amount_ils: p?.amountIls ?? null,
     p_initial_payment_method: p?.paymentMethod ?? null,

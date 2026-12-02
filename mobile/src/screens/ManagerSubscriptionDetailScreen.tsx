@@ -6,42 +6,54 @@ import { useI18n } from "../context/I18nContext";
 import { useToast } from "../context/ToastContext";
 import { supabase } from "../lib/supabase";
 import { EmptyState } from "../components/EmptyState";
+import { AppModal } from "../components/AppModal";
 import { PrimaryButton } from "../components/PrimaryButton";
+import { AppIcon } from "../components/AppIcon";
 import { WeeklyAllowanceMeter } from "../components/WeeklyAllowanceMeter";
+import { AccountSummaryCard } from "../components/AccountSummaryCard";
+import { AddAccountPaymentModal } from "../components/AddAccountPaymentModal";
+import { SubscriptionPreviewSheet } from "../components/subscriptions/SubscriptionPreviewSheet";
 import { formatISODateDayMonth, formatISODateFull } from "../lib/dateFormat";
 import { studioTodayIso, weekBoundsSunday, addStudioWeeksIso } from "../lib/studioWeek";
 import { tierUsageFromRow, sessionsLeftLabel, usedOfLimitLabel, extraSessionsLabel } from "../lib/athleteSubscription";
 import {
   currentEffectiveChargeAmount,
   fetchSubscriptionPayments,
-  rpcDeleteSubscription,
   rpcGetSubscriptionDetail,
   rpcGetSubscriptionWeeklyUsage,
-  rpcSubscriptionDeleteImpact,
-  rpcUnfreezeSubscription,
   tierLabelKey,
-  type FutureRegistrationAction,
-  type FutureRegistrationItem,
-  type SubscriptionDeleteImpact,
+  withUnlimited,
   type SubscriptionDetail,
   type SubscriptionPaymentRow,
   type SubscriptionVersionRow,
   type SubscriptionWeeklyUsage,
-  type UnfreezeOutcome,
 } from "../lib/subscriptions";
-import { AddSubscriptionPaymentModal } from "../components/AddSubscriptionPaymentModal";
-import { FutureRegistrationsChoiceModal } from "../components/subscriptions/FutureRegistrationsChoiceModal";
-import { SubscriptionDeleteImpactModal } from "../components/subscriptions/SubscriptionDeleteImpactModal";
-import { UnfreezeSubscriptionModal } from "../components/subscriptions/UnfreezeSubscriptionModal";
+import { fetchAccountSummary, type AccountSummary } from "../lib/subscriptionChanges";
+import { weeklySessionsText } from "../lib/subscriptionPlanText";
 import { paymentMethodHistoryLabel } from "../lib/paymentMethod";
 import { rowFlipFor } from "../lib/layoutDirection";
 import { managerTermsStatusText, rpcGetSubscriptionTermsStatus, type ManagerTermsStatusItem } from "../lib/subscriptionTerms";
 import { displayMoney } from "../lib/displayFormat";
+import { subscriptionErrorMessage } from "../lib/subscriptionErrors";
+import { useSubscriptionChange } from "../hooks/useSubscriptionChange";
 import { useScreenContentStyle } from "../hooks/useScreenLayout";
 import { usePerfScreen } from "../hooks/usePerfScreen";
 
 const ACTIVE_STATUSES = new Set(["active", "frozen", "scheduled"]);
 
+const STATUS_LABEL_KEYS: Record<string, string> = {
+  active: "subscriptions.statusActive",
+  frozen: "subscriptions.statusFrozen",
+  scheduled: "subscriptions.statusScheduled",
+  stopped: "subscriptions.statusStopped",
+  completed: "subscriptions.statusCompleted",
+};
+
+/**
+ * One subscription, in the order a manager needs it: who and what (plan, next charge), what the account owes (the same
+ * balance as everywhere else), the common actions, this week's sessions, and the history. Every change goes through
+ * the server's preview (SubscriptionPreviewSheet) before it is applied.
+ */
 export function ManagerSubscriptionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, language, isRTL } = useI18n();
@@ -53,19 +65,12 @@ export function ManagerSubscriptionDetailScreen() {
   const [loading, setLoading] = useState(true);
   usePerfScreen("manager.subscriptionDetail", !loading);
   const [error, setError] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [terms, setTerms] = useState<ManagerTermsStatusItem | null>(null);
   const [payments, setPayments] = useState<SubscriptionPaymentRow[]>([]);
+  const [summary, setSummary] = useState<AccountSummary | null>(null);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [futureRegs, setFutureRegs] = useState<FutureRegistrationItem[]>([]);
-  const [futureRegsOpen, setFutureRegsOpen] = useState(false);
-  const [futureRegsNotice, setFutureRegsNotice] = useState<string | undefined>(undefined);
-  const [deleteImpact, setDeleteImpact] = useState<SubscriptionDeleteImpact | null>(null);
-  const [deleteImpactOpen, setDeleteImpactOpen] = useState(false);
-  const [deleteImpactNotice, setDeleteImpactNotice] = useState<string | undefined>(undefined);
-  const [unfreezeId, setUnfreezeId] = useState<string | null>(null);
-  const [unfreezePreview, setUnfreezePreview] = useState<UnfreezeOutcome | null>(null);
-  const [unfreezing, setUnfreezing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [weekOffset, setWeekOffset] = useState(0);
   const [usage, setUsage] = useState<SubscriptionWeeklyUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
@@ -96,6 +101,9 @@ export function ManagerSubscriptionDetailScreen() {
       rpcGetSubscriptionTermsStatus(supabase, [sub.id])
         .then((m) => setTerms(m[sub.id] ?? null))
         .catch(() => setTerms(null));
+      fetchAccountSummary(supabase, sub.payee_id, sub.payee_is_manual)
+        .then(setSummary)
+        .catch(() => setSummary(null));
       if (sub.payee_is_manual) {
         const { data } = await supabase.from("manual_participants").select("full_name").eq("id", sub.payee_id).maybeSingle();
         setPayeeName(data?.full_name ?? "");
@@ -110,8 +118,7 @@ export function ManagerSubscriptionDetailScreen() {
     }
   }, [id, t]);
 
-  // Refetch on every focus (returning from the Edit/Freeze/Stop/Reactivate pushed screens must
-  // show fresh state, not stale data from before the action was taken).
+  // Refetch on every focus: returning from a change screen must show fresh state.
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -155,7 +162,17 @@ export function ManagerSubscriptionDetailScreen() {
     };
   }, [loadUsage]);
 
-  if (loading) {
+  const unfreeze = useSubscriptionChange(id ? String(id) : null, () => {
+    showToast({ message: t("subscriptions.unfreeze.success"), variant: "success" });
+    void load();
+    void loadUsage({ current: false });
+  });
+  const remove = useSubscriptionChange(id ? String(id) : null, () => {
+    showToast({ message: t("subscriptions.delete.success"), variant: "success" });
+    router.replace("/(app)/manager/subscriptions");
+  });
+
+  if (loading && !detail) {
     return (
       <View style={styles.centerScreen}>
         <ActivityIndicator color={theme.colors.cta} />
@@ -166,7 +183,14 @@ export function ManagerSubscriptionDetailScreen() {
   if (error || !detail) {
     return (
       <View style={styles.screen}>
-        <EmptyState tone="error" title={t("subscriptions.detail.loadError")} actionLabel={t("subscriptions.retry")} onAction={() => void load()} isRTL={isRTL} />
+        <EmptyState
+          tone="error"
+          title={t("subscriptions.detail.loadError")}
+          body={error ? subscriptionErrorMessage(error, t) : undefined}
+          actionLabel={t("subscriptions.retry")}
+          onAction={() => void load()}
+          isRTL={isRTL}
+        />
       </View>
     );
   }
@@ -175,217 +199,98 @@ export function ManagerSubscriptionDetailScreen() {
   const current: SubscriptionVersionRow | undefined = versions.find((v) => v.effective_to === null) ?? versions[versions.length - 1];
   const isActiveGroup = current ? ACTIVE_STATUSES.has(current.display_status) : false;
   const isTombstoned = detail.subscription.deleted_at != null;
-  // A stopped or ended subscription takes payments only up to what it still owes.
-  const settlementOnly = current?.display_status === "stopped" || current?.display_status === "completed";
-  const activeFreeze = detail.freezes.find(
-    (f) => !f.cancelled_at && f.freeze_from <= todayIso() && f.freeze_until >= todayIso()
-  );
-
-  // Lifetime reconciliation for this one subscription: every currently-effective charge
-  // (reversals already excluded by currentEffectiveChargeAmount) minus every unreversed
-  // payment ever recorded against it. Mirrors manager_subscription_overview_stats's
-  // lifetime convention — not period-scoped, since payments aren't allocated to a specific
-  // billing period (by design: see subscription payment UX decision).
-  const totalCharged = detail.billing_periods.reduce(
-    (sum, p) => sum + (currentEffectiveChargeAmount(p.charges) ?? 0),
-    0
-  );
-  const totalPaid = payments.reduce((sum, p) => (p.reversed_at ? sum : sum + p.amount_ils), 0);
-  const outstanding = totalCharged - totalPaid;
-  // A negative outstanding is a credit (overpayment), not a debt -- label it as such instead
-  // of showing a bare negative amount, same convention as Reports' balance tile
-  // (billing.balanceOwes / billing.balanceCredit / billing.balanceEven).
-  const outstandingLabel =
-    outstanding > 0
-      ? t("billing.balanceOwes").replace("{n}", displayMoney(outstanding))
-      : outstanding < 0
-        ? t("billing.balanceCredit").replace("{n}", displayMoney(Math.abs(outstanding)))
-        : t("billing.balanceEven");
-
-  function todayIso() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }
-
-  // Deleting always starts from the server's own account of what it would change.
-  async function requestDelete() {
-    if (!id || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await rpcSubscriptionDeleteImpact(supabase, String(id));
-      if (!res.ok) {
-        showToast({ message: t("subscriptions.genericError"), detail: res.error, variant: "error" });
-        return;
-      }
-      setDeleteImpact(res);
-      setDeleteImpactNotice(undefined);
-      setDeleteImpactOpen(true);
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setDeleting(false);
-    }
-  }
-
-  // Reviewed. Upcoming bookings still need the manager's choice; otherwise the delete can go ahead.
-  function continueDelete() {
-    if (!deleteImpact) return;
-    if (deleteImpact.future_registrations_count > 0) {
-      setFutureRegs(deleteImpact.future_registrations);
-      setFutureRegsNotice(undefined);
-      setDeleteImpactOpen(false);
-      setFutureRegsOpen(true);
-      return;
-    }
-    void runDelete(null);
-  }
-
-  async function runDelete(action: FutureRegistrationAction | null) {
-    if (!id || deleting || !deleteImpact) return;
-    setDeleting(true);
-    try {
-      const res = await rpcDeleteSubscription(supabase, String(id), true, action, action ? futureRegs : null, deleteImpact.fingerprint);
-      if (!res.ok) {
-        if (res.error === "subscription_has_payments") {
-          showToast({ message: t("subscriptions.delete.blockedByPayments"), variant: "error" });
-          return;
-        }
-        // The list changed since the manager read it: show the new one and ask again, never retry silently.
-        if (
-          res.error === "delete_impact_changed" ||
-          res.error === "future_registrations_changed" ||
-          res.error === "future_registrations_expectation_required" ||
-          res.error === "future_registration_action_required"
-        ) {
-          const fresh = await rpcSubscriptionDeleteImpact(supabase, String(id));
-          if (fresh.ok) setDeleteImpact(fresh);
-          setFutureRegsOpen(false);
-          setDeleteImpactNotice(t("subscriptions.deleteImpact.changed"));
-          setDeleteImpactOpen(true);
-          return;
-        }
-        showToast({ message: t("subscriptions.genericError"), detail: res.error, variant: "error" });
-        return;
-      }
-      setDeleteImpactOpen(false);
-      setFutureRegsOpen(false);
-      showToast({ message: t("subscriptions.delete.success"), variant: "success" });
-      router.replace("/(app)/manager/subscriptions");
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setDeleting(false);
-    }
-  }
-
-  async function requestUnfreeze(freezeId: string) {
-    if (unfreezing) return;
-    setUnfreezing(true);
-    try {
-      const res = await rpcUnfreezeSubscription(supabase, freezeId, false);
-      if (!res.ok) {
-        showToast({ message: t("subscriptions.genericError"), detail: res.error, variant: "error" });
-        return;
-      }
-      setUnfreezeId(freezeId);
-      setUnfreezePreview(res);
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setUnfreezing(false);
-    }
-  }
-
-  async function confirmUnfreeze() {
-    if (!unfreezeId || unfreezing) return;
-    setUnfreezing(true);
-    try {
-      const res = await rpcUnfreezeSubscription(supabase, unfreezeId, true);
-      if (!res.ok) {
-        showToast({ message: t("subscriptions.genericError"), detail: res.error, variant: "error" });
-        return;
-      }
-      setUnfreezePreview(null);
-      setUnfreezeId(null);
-      showToast({ message: t("subscriptions.unfreeze.success"), variant: "success" });
-      void load();
-      void loadUsage({ current: false });
-    } catch (e) {
-      showToast({ message: t("subscriptions.genericError"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
-    } finally {
-      setUnfreezing(false);
-    }
-  }
+  const today = studioTodayIso();
+  const activeFreeze = detail.freezes.find((f) => !f.cancelled_at && f.freeze_from <= today && f.freeze_until >= today);
+  const currentPeriod = detail.billing_periods.find((p) => p.period_start <= today && today < p.period_end);
+  const limits = withUnlimited(current?.allowances, current?.unlimited_tiers);
+  // The server accepts a start-date correction only with no charges, payments, freezes or completed sessions; it re-checks.
+  const canCorrectStartDate =
+    !isTombstoned && versions.length === 1 && detail.billing_periods.length === 0 && detail.freezes.length === 0 && payments.length === 0;
+  const canCorrectLast = !isTombstoned && isActiveGroup && versions.filter((v) => v.effective_to !== v.effective_from).length > 1;
+  const canChangeBillingDay = !isTombstoned && isActiveGroup && !!currentPeriod;
+  const flip = rowFlipFor(isRTL);
+  const payee = detail.subscription;
+  const openReport = () =>
+    router.push(
+      payee.payee_is_manual
+        ? `/(app)/manager/participant-history?presetManualId=${payee.payee_id}`
+        : `/(app)/manager/participant-history?presetUserId=${payee.payee_id}`
+    );
+  const go = (path: string) => {
+    setMoreOpen(false);
+    router.push(`/(app)/manager/subscriptions/${id}/${path}` as never);
+  };
 
   return (
     <View style={styles.screen}>
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, screenContent]}>
-        <Text style={[styles.title, isRTL && styles.rtl]}>{payeeName || t("subscriptions.detail.title")}</Text>
-
-        <Section title={t("subscriptions.detail.overview")} isRTL={isRTL}>
-          <KeyValue label={t("subscriptions.detail.price")} value={displayMoney(current?.monthly_price_ils ?? 0)} isRTL={isRTL} />
-          <KeyValue label={t("subscriptions.detail.totalCharged")} value={displayMoney(totalCharged)} isRTL={isRTL} />
-          <KeyValue label={t("subscriptions.detail.totalPaid")} value={displayMoney(totalPaid)} isRTL={isRTL} />
-          <KeyValue label={t("subscriptions.detail.outstandingBalance")} value={outstandingLabel} isRTL={isRTL} />
-          <KeyValue label={t("subscriptions.rowStart")} value={formatISODateFull(current?.plan_start_date ?? "", language)} isRTL={isRTL} />
-          <KeyValue
-            label={t("subscriptions.rowEnd")}
-            value={
-              current?.has_no_end_date || !current?.effective_plan_end_date
-                ? t("subscriptions.noEndDate")
-                : formatISODateFull(current.effective_plan_end_date, language)
-            }
-            isRTL={isRTL}
-          />
-          {detail.next_billing_date ? (
-            <KeyValue
-              label={t(current?.display_status === "scheduled" ? "subscriptions.overview.firstChargeLabel" : "subscriptions.rowNextBilling")}
-              value={formatISODateFull(detail.next_billing_date, language)}
-              isRTL={isRTL}
-            />
+        <View style={[styles.headerRow, flip && styles.rowRtl]}>
+          <Text style={[styles.title, isRTL && styles.rtl]} numberOfLines={2}>
+            {payeeName || t("subscriptions.detail.title")}
+          </Text>
+          {current ? (
+            <View style={[styles.statusPill, isTombstoned && styles.statusPillMuted]}>
+              <Text style={styles.statusPillText}>
+                {t(isTombstoned ? "subscriptions.statusDeleted" : STATUS_LABEL_KEYS[current.display_status] ?? "subscriptions.statusActive")}
+              </Text>
+            </View>
           ) : null}
-          <KeyValue label={t("subscriptions.detail.billingDay")} value={t("subscriptions.detail.anchorDayValue").replace("{day}", String(current?.anchor_day ?? ""))} isRTL={isRTL} />
-          {terms ? (
-            <KeyValue
-              label={t("subscriptions.terms.label")}
-              value={managerTermsStatusText(terms, t, (iso) => formatISODateFull(iso, language))}
-              isRTL={isRTL}
-            />
-          ) : null}
-          {activeFreeze ? (
-            <KeyValue
-              label={t("subscriptions.frozenBadge")}
-              value={t("subscriptions.detail.frozenNotice")
-                .replace("{from}", formatISODateFull(activeFreeze.freeze_from, language))
-                .replace("{until}", formatISODateFull(activeFreeze.freeze_until, language))}
-              isRTL={isRTL}
-            />
-          ) : null}
-        </Section>
-
-        <Section title={t("subscriptions.allowancesTitle")} isRTL={isRTL}>
-          {Object.entries(current?.allowances ?? {})
-            .filter(([, n]) => (n ?? 0) > 0)
-            .map(([tier, n]) => (
-              <Text key={tier} style={[styles.allowanceLine, isRTL && styles.rtl]}>
-                {t(tierLabelKey(tier as Parameters<typeof tierLabelKey>[0]))} — {n} {t("subscriptions.perWeek")}
+        </View>
+        {current ? (
+          <View style={styles.planBlock}>
+            {weeklySessionsText(limits, t).map((line) => (
+              <Text key={line} style={[styles.planLine, isRTL && styles.rtl]}>
+                {line}
               </Text>
             ))}
-          {Object.values(current?.allowances ?? {}).every((n) => !n) ? (
-            <Text style={[styles.allowanceLine, isRTL && styles.rtl]}>{t("subscriptions.notIncluded")}</Text>
-          ) : null}
-        </Section>
+            <Text style={[styles.planPrice, isRTL && styles.rtl]}>
+              {t("athleteSubscription.priceLine").replace("{price}", displayMoney(current.monthly_price_ils))}
+            </Text>
+            {detail.next_billing_date ? (
+              <Text style={[styles.planMeta, isRTL && styles.rtl]}>
+                {t(current.display_status === "scheduled" ? "subscriptions.overview.firstChargeLabel" : "subscriptions.rowNextBilling")}:{" "}
+                {formatISODateFull(detail.next_billing_date, language)}
+              </Text>
+            ) : null}
+            {activeFreeze ? (
+              <Text style={[styles.planMeta, isRTL && styles.rtl]}>
+                {t("subscriptions.detail.frozenNotice")
+                  .replace("{from}", formatISODateFull(activeFreeze.freeze_from, language))
+                  .replace("{until}", formatISODateFull(activeFreeze.freeze_until, language))}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <AccountSummaryCard summary={summary} onRecordPayment={isTombstoned ? undefined : () => setPaymentModalOpen(true)} onOpenReport={openReport} />
+
+        {!isTombstoned ? (
+          <View style={[styles.actions, flip && styles.rowRtl]}>
+            {isActiveGroup ? (
+              <>
+                <PrimaryButton label={t("subscriptions.action.edit")} onPress={() => go("edit")} style={styles.actionMain} />
+                <PrimaryButton label={t("subscriptions.action.freeze")} onPress={() => go("freeze")} variant="ghost" style={styles.actionBtn} />
+              </>
+            ) : (
+              <PrimaryButton label={t("subscriptions.action.reactivate")} onPress={() => go("reactivate")} style={styles.actionMain} />
+            )}
+            <Pressable
+              onPress={() => setMoreOpen(true)}
+              disabled={remove.busy}
+              style={({ pressed }) => [styles.moreBtn, pressed && { opacity: 0.8 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t("subscriptions.detail.moreActions")}
+            >
+              {remove.busy && !remove.open ? <ActivityIndicator color={theme.colors.text} /> : <AppIcon name="ellipsis-horizontal" color={theme.colors.text} />}
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.section}>
-          <View style={[styles.weekNavRow, rowFlipFor(isRTL) && styles.weekNavRowRtl]}>
+          <View style={[styles.weekNavRow, flip && styles.rowRtl]}>
             <Text style={[styles.sectionTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.usageTitle")}</Text>
-            <View style={[styles.weekNav, rowFlipFor(isRTL) && styles.weekNavRtl]}>
-              <Pressable
-                onPress={() => setWeekOffset((w) => w - 1)}
-                style={styles.weekNavBtn}
-                accessibilityRole="button"
-                accessibilityLabel={t("dashboard.a11yPrevWeek")}
-              >
+            <View style={[styles.weekNav, flip && styles.rowRtl]}>
+              <Pressable onPress={() => setWeekOffset((w) => w - 1)} style={styles.weekNavBtn} accessibilityRole="button" accessibilityLabel={t("dashboard.a11yPrevWeek")}>
                 <Text style={styles.weekNavChevron}>{isRTL ? "→" : "←"}</Text>
               </Pressable>
               <Text style={styles.weekNavLabel} numberOfLines={1}>
@@ -393,216 +298,204 @@ export function ManagerSubscriptionDetailScreen() {
                   .replace("{from}", formatISODateDayMonth(weekStart, language))
                   .replace("{to}", formatISODateDayMonth(weekBoundsSunday(weekStart).end, language))}
               </Text>
-              <Pressable
-                onPress={() => setWeekOffset((w) => w + 1)}
-                style={styles.weekNavBtn}
-                accessibilityRole="button"
-                accessibilityLabel={t("dashboard.a11yNextWeek")}
-              >
+              <Pressable onPress={() => setWeekOffset((w) => w + 1)} style={styles.weekNavBtn} accessibilityRole="button" accessibilityLabel={t("dashboard.a11yNextWeek")}>
                 <Text style={styles.weekNavChevron}>{isRTL ? "←" : "→"}</Text>
               </Pressable>
             </View>
           </View>
-          <View style={styles.sectionBody}>
-            {usageLoading ? (
-              <ActivityIndicator color={theme.colors.cta} style={styles.usageSpinner} />
-            ) : usageError ? (
-              <Text style={[styles.historyLine, isRTL && styles.rtl]}>{t("subscriptions.detail.usageLoadError")}</Text>
-            ) : !usage || usage.usage.length === 0 ? (
-              <Text style={[styles.historyLine, isRTL && styles.rtl]}>{t("subscriptions.detail.noUsage")}</Text>
-            ) : (
-              usage.usage.map((row, idx) => {
-                const tierUsage = tierUsageFromRow(row);
-                return (
-                  <View key={tierUsage.tier} style={idx > 0 ? styles.meterRowDivider : undefined}>
-                    <WeeklyAllowanceMeter
-                      title={t(tierLabelKey(tierUsage.tier))}
-                      used={tierUsage.used}
-                      limit={tierUsage.weeklyLimit}
-                      usedLabel={usedOfLimitLabel(tierUsage.used, tierUsage.weeklyLimit, t)}
-                      statusLabel={tierUsage.exhausted ? t("athleteSubscription.allowanceUsedUp") : sessionsLeftLabel(tierUsage.remaining, t)}
-                      noteLabel={tierUsage.extra > 0 ? extraSessionsLabel(tierUsage.extra, t) : undefined}
-                      exhausted={tierUsage.exhausted}
-                      isRTL={isRTL}
-                    />
-                  </View>
-                );
-              })
-            )}
-          </View>
-        </View>
-
-        <Section title={t("subscriptions.detail.versionHistoryTitle")} isRTL={isRTL}>
-          {versions.filter((v) => v.effective_to !== v.effective_from).map((v) => (
-            <Text key={v.id} style={[styles.historyLine, isRTL && styles.rtl]}>
-              {t("subscriptions.detail.versionLine")
-                .replace("{start}", formatISODateFull(v.effective_from, language))
-                .replace("{end}", v.effective_to ? formatISODateFull(v.effective_to, language) : t("subscriptions.detail.versionOngoing"))
-                .replace("{price}", displayMoney(v.monthly_price_ils))}
-            </Text>
-          ))}
-        </Section>
-
-        <Section title={t("subscriptions.detail.freezeHistoryTitle")} isRTL={isRTL}>
-          {detail.freezes.length === 0 ? (
-            <Text style={[styles.historyLine, isRTL && styles.rtl]}>{t("subscriptions.detail.noFreezes")}</Text>
+          {usageLoading ? (
+            <ActivityIndicator color={theme.colors.cta} style={styles.usageSpinner} />
+          ) : usageError ? (
+            <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.detail.usageLoadError")}</Text>
+          ) : !usage || usage.usage.length === 0 ? (
+            <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.detail.noUsage")}</Text>
           ) : (
-            detail.freezes.map((f) => (
-              <View key={f.id} style={[styles.freezeRow, rowFlipFor(isRTL) && styles.kvRtl]}>
-                <Text style={[styles.historyLine, styles.freezeText, isRTL && styles.rtl]}>
-                  {formatISODateFull(f.freeze_from, language)} – {formatISODateFull(f.freeze_until, language)}
-                  {f.cancelled_at
-                    ? ` (${t("subscriptions.unfreeze.statusCancelled")})`
-                    : f.ended_early_at
-                      ? ` (${t("subscriptions.unfreeze.statusEndedEarly")})`
-                      : ""}
-                </Text>
-                {!f.cancelled_at && !f.ended_early_at && !isTombstoned ? (
-                  <Pressable onPress={() => void requestUnfreeze(f.id)} style={styles.freezeBtn} accessibilityRole="button" disabled={unfreezing}>
-                    <Text style={styles.freezeBtnText}>{t("subscriptions.unfreeze.action")}</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ))
-          )}
-        </Section>
-
-        <Section title={t("subscriptions.detail.billingHistoryTitle")} isRTL={isRTL}>
-          {detail.billing_periods.length === 0 ? (
-            <Text style={[styles.historyLine, isRTL && styles.rtl]}>{t("subscriptions.detail.noBillingYet")}</Text>
-          ) : (
-            detail.billing_periods.map((p) => {
-              const amount = currentEffectiveChargeAmount(p.charges);
+            usage.usage.map((row, idx) => {
+              const u = tierUsageFromRow(row);
+              const unlimited = row.unlimited === true;
               return (
-                <Text key={p.period_id} style={[styles.historyLine, isRTL && styles.rtl]}>
-                  {t("subscriptions.detail.periodLabel").replace("{start}", formatISODateFull(p.period_start, language)).replace("{end}", formatISODateFull(p.period_end, language))}
-                  {amount != null ? `: ${displayMoney(amount)}` : ""}
-                </Text>
+                <View key={u.tier} style={idx > 0 ? styles.meterRowDivider : undefined}>
+                  <WeeklyAllowanceMeter
+                    title={t(tierLabelKey(u.tier))}
+                    used={u.used}
+                    limit={unlimited ? Math.max(u.used, 1) : u.weeklyLimit}
+                    usedLabel={unlimited ? t("subscriptions.sessions.usedThisWeek").replace("{n}", String(u.used)) : usedOfLimitLabel(u.used, u.weeklyLimit, t)}
+                    statusLabel={unlimited ? t("subscriptions.sessions.unlimited") : u.exhausted ? t("athleteSubscription.allowanceUsedUp") : sessionsLeftLabel(u.remaining, t)}
+                    noteLabel={u.extra > 0 ? extraSessionsLabel(u.extra, t) : undefined}
+                    exhausted={!unlimited && u.exhausted}
+                    isRTL={isRTL}
+                  />
+                </View>
               );
             })
           )}
-        </Section>
+        </View>
 
-        <Section title={t("subscriptions.payment.historyTitle")} isRTL={isRTL}>
-          {payments.length === 0 ? (
-            <Text style={[styles.historyLine, isRTL && styles.rtl]}>{t("subscriptions.payment.noPayments")}</Text>
-          ) : (
-            payments.map((p) => (
-              <View key={p.id} style={[styles.kv, rowFlipFor(isRTL) && styles.kvRtl]}>
-                <Text style={[styles.historyLine, isRTL && styles.rtl]} numberOfLines={1}>
-                  {formatISODateFull(p.paid_at, language)} · {paymentMethodHistoryLabel(p.payment_method, language)}
-                  {p.reversed_at ? ` (${t("subscriptions.payment.reversed")})` : ""}
-                </Text>
-                <Text style={[styles.kvValue, isRTL && styles.rtl]}>{displayMoney(p.amount_ils)}</Text>
-              </View>
-            ))
-          )}
-          {!isTombstoned && (!settlementOnly || outstanding > 0.005) ? (
-            <PrimaryButton
-              label={t("subscriptions.payment.recordAction")}
-              onPress={() => setPaymentModalOpen(true)}
-              variant="ghost"
-              style={styles.recordPaymentBtn}
-            />
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.overview")}</Text>
+          <KeyValue label={t("subscriptions.rowStart")} value={formatISODateFull(current?.plan_start_date ?? "", language)} isRTL={isRTL} />
+          <KeyValue
+            label={t("subscriptions.rowEnd")}
+            value={current?.has_no_end_date || !current?.effective_plan_end_date ? t("subscriptions.noEndDate") : formatISODateFull(current.effective_plan_end_date, language)}
+            isRTL={isRTL}
+          />
+          <KeyValue
+            label={t("subscriptions.detail.billingDay")}
+            value={t("subscriptions.detail.billingDayValue").replace("{day}", String(current?.anchor_day ?? ""))}
+            isRTL={isRTL}
+          />
+          {terms ? (
+            <KeyValue label={t("subscriptions.terms.label")} value={managerTermsStatusText(terms, t, (iso) => formatISODateFull(iso, language))} isRTL={isRTL} />
           ) : null}
-        </Section>
+        </View>
 
-        <Section title={t("subscriptions.detail.actionsTitle")} isRTL={isRTL}>
-          <View style={styles.actions}>
-            {!isTombstoned && isActiveGroup ? (
-              <>
-                <PrimaryButton
-                  label={t("subscriptions.action.edit")}
-                  onPress={() => router.push(`/(app)/manager/subscriptions/${id}/edit`)}
-                  variant="ghost"
-                  style={styles.actionBtn}
-                />
-                <PrimaryButton
-                  label={t("subscriptions.action.freeze")}
-                  onPress={() => router.push(`/(app)/manager/subscriptions/${id}/freeze`)}
-                  variant="ghost"
-                  style={styles.actionBtn}
-                />
-                <PrimaryButton
-                  label={t("subscriptions.action.stop")}
-                  onPress={() => router.push(`/(app)/manager/subscriptions/${id}/stop`)}
-                  variant="ghost"
-                  style={styles.actionBtn}
-                />
-              </>
-            ) : null}
-            {!isTombstoned && !isActiveGroup ? (
-              <PrimaryButton
-                label={t("subscriptions.action.reactivate")}
-                onPress={() => router.push(`/(app)/manager/subscriptions/${id}/reactivate`)}
-                variant="ghost"
-                style={styles.actionBtn}
-              />
-            ) : null}
-            {!isTombstoned ? (
-              <PrimaryButton label={t("subscriptions.action.delete")} onPress={() => void requestDelete()} loading={deleting} variant="danger" style={styles.actionBtn} />
-            ) : null}
-          </View>
-        </Section>
+        <View style={styles.section}>
+          <Pressable onPress={() => setHistoryOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: historyOpen }} style={[styles.historyToggle, flip && styles.rowRtl]}>
+            <Text style={[styles.sectionTitle, styles.noMargin, isRTL && styles.rtl]}>{t("subscriptions.detail.historyTitle")}</Text>
+            <Text style={styles.chevron}>{historyOpen ? "▴" : "▾"}</Text>
+          </Pressable>
+          {historyOpen ? (
+            <View style={styles.historyBody}>
+              <Text style={[styles.subTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.versionHistoryTitle")}</Text>
+              {versions
+                .filter((v) => v.effective_to !== v.effective_from)
+                .map((v) => (
+                  <Text key={v.id} style={[styles.muted, isRTL && styles.rtl]}>
+                    {t("subscriptions.detail.versionLine")
+                      .replace("{start}", formatISODateFull(v.effective_from, language))
+                      .replace("{end}", v.effective_to ? formatISODateFull(v.effective_to, language) : t("subscriptions.detail.versionOngoing"))
+                      .replace("{price}", displayMoney(v.monthly_price_ils))}
+                    {" · "}
+                    {weeklySessionsText(withUnlimited(v.allowances, v.unlimited_tiers), t).join(", ")}
+                  </Text>
+                ))}
+
+              <Text style={[styles.subTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.billingHistoryTitle")}</Text>
+              {detail.billing_periods.length === 0 ? (
+                <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.detail.noBillingYet")}</Text>
+              ) : (
+                detail.billing_periods.map((p) => {
+                  const amount = currentEffectiveChargeAmount(p.charges);
+                  const corrected = p.charges.some((c) => c.charge_type === "reversal");
+                  return (
+                    <View key={p.period_id} style={[styles.kv, flip && styles.rowRtl]}>
+                      <Text style={[styles.muted, styles.shrink, isRTL && styles.rtl]}>
+                        {t("subscriptions.detail.periodLabel")
+                          .replace("{start}", formatISODateFull(p.period_start, language))
+                          .replace("{end}", formatISODateFull(p.period_end, language))}
+                        {corrected ? ` · ${t("subscriptions.detail.periodCorrected")}` : ""}
+                      </Text>
+                      <Text style={styles.kvValue}>{amount != null ? displayMoney(amount) : "—"}</Text>
+                    </View>
+                  );
+                })
+              )}
+
+              <Text style={[styles.subTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.freezeHistoryTitle")}</Text>
+              {detail.freezes.length === 0 ? (
+                <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.detail.noFreezes")}</Text>
+              ) : (
+                detail.freezes.map((f) => (
+                  <View key={f.id} style={[styles.kv, flip && styles.rowRtl]}>
+                    <Text style={[styles.muted, styles.shrink, isRTL && styles.rtl]}>
+                      {formatISODateFull(f.freeze_from, language)} – {formatISODateFull(f.freeze_until, language)}
+                      {f.cancelled_at ? ` (${t("subscriptions.unfreeze.statusCancelled")})` : f.ended_early_at ? ` (${t("subscriptions.unfreeze.statusEndedEarly")})` : ""}
+                    </Text>
+                    {!f.cancelled_at && !f.ended_early_at && !isTombstoned ? (
+                      <Pressable onPress={() => void unfreeze.start({ kind: "unfreeze", freeze_id: f.id })} style={styles.inlineBtn} accessibilityRole="button">
+                        <Text style={styles.inlineBtnText}>{t("subscriptions.unfreeze.action")}</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))
+              )}
+
+              <Text style={[styles.subTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.linkedPaymentsTitle")}</Text>
+              {payments.length === 0 ? (
+                <Text style={[styles.muted, isRTL && styles.rtl]}>{t("subscriptions.payment.noPayments")}</Text>
+              ) : (
+                payments.map((p) => (
+                  <View key={p.id} style={[styles.kv, flip && styles.rowRtl]}>
+                    <Text style={[styles.muted, styles.shrink, isRTL && styles.rtl]} numberOfLines={1}>
+                      {formatISODateFull(p.paid_at, language)} · {paymentMethodHistoryLabel(p.payment_method, language)}
+                      {p.reversed_at ? ` (${t("subscriptions.payment.reversed")})` : ""}
+                    </Text>
+                    <Text style={styles.kvValue}>{displayMoney(p.amount_ils)}</Text>
+                  </View>
+                ))
+              )}
+            </View>
+          ) : null}
+        </View>
       </ScrollView>
-      <AddSubscriptionPaymentModal
+
+      <AppModal visible={moreOpen} onClose={() => setMoreOpen(false)} variant="sheet" backdropAccessibilityLabel={t("common.cancel")}>
+        <View style={styles.moreSheet}>
+          <Text style={[styles.moreTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.moreActions")}</Text>
+          {isActiveGroup ? <MoreItem label={t("subscriptions.action.stop")} isRTL={isRTL} onPress={() => go("stop")} /> : null}
+          {canCorrectLast ? <MoreItem label={t("subscriptions.action.correctLast")} isRTL={isRTL} onPress={() => go("correct")} /> : null}
+          {canChangeBillingDay ? <MoreItem label={t("subscriptions.action.billingDay")} isRTL={isRTL} onPress={() => go("billing-day")} /> : null}
+          {canCorrectStartDate ? <MoreItem label={t("subscriptions.action.correctStartDate")} isRTL={isRTL} onPress={() => go("start-date")} /> : null}
+          <MoreItem
+            label={t("subscriptions.action.delete")}
+            danger
+            isRTL={isRTL}
+            onPress={() => {
+              setMoreOpen(false);
+              void remove.start({ kind: "delete" });
+            }}
+          />
+          <PrimaryButton label={t("common.cancel")} onPress={() => setMoreOpen(false)} variant="ghost" />
+        </View>
+      </AppModal>
+
+      <AddAccountPaymentModal
         visible={paymentModalOpen}
         onClose={() => setPaymentModalOpen(false)}
-        subscriptionId={String(id)}
+        payeeId={payee.payee_id}
+        payeeIsManual={payee.payee_is_manual}
         payeeLabel={payeeName}
-        defaultAmountIls={settlementOnly ? outstanding : current?.monthly_price_ils ?? 0}
-        settlementOnly={settlementOnly}
-        outstandingLabel={outstanding !== 0 ? outstandingLabel : null}
-        onSaved={loadPayments}
-      />
-      <FutureRegistrationsChoiceModal
-        visible={futureRegsOpen}
-        items={futureRegs}
-        busy={deleting}
-        notice={futureRegsNotice}
-        onCancel={() => {
-          setFutureRegsOpen(false);
-          setFutureRegsNotice(undefined);
+        showPayerName
+        defaultAmountIls={summary?.balance && summary.balance > 0 ? summary.balance : null}
+        onSaved={async () => {
+          await loadPayments();
+          setSummary(await fetchAccountSummary(supabase, payee.payee_id, payee.payee_is_manual));
         }}
-        onConfirm={(action) => void runDelete(action)}
       />
-      <SubscriptionDeleteImpactModal
-        visible={deleteImpactOpen}
-        impact={deleteImpact}
-        busy={deleting}
-        notice={deleteImpactNotice}
-        onCancel={() => {
-          setDeleteImpactOpen(false);
-          setDeleteImpactNotice(undefined);
-        }}
-        onConfirm={continueDelete}
+      <SubscriptionPreviewSheet
+        visible={unfreeze.open}
+        preview={unfreeze.preview}
+        busy={unfreeze.busy}
+        notice={unfreeze.notice}
+        confirmLabel={t("subscriptions.unfreeze.confirm")}
+        onCancel={unfreeze.close}
+        onConfirm={(a) => void unfreeze.confirm(a)}
       />
-      <UnfreezeSubscriptionModal
-        visible={unfreezePreview !== null}
-        preview={unfreezePreview}
-        busy={unfreezing}
-        onCancel={() => {
-          setUnfreezePreview(null);
-          setUnfreezeId(null);
-        }}
-        onConfirm={() => void confirmUnfreeze()}
+      <SubscriptionPreviewSheet
+        visible={remove.open}
+        preview={remove.preview}
+        busy={remove.busy}
+        notice={remove.notice}
+        confirmLabel={t("subscriptions.delete.confirmLabel")}
+        destructive
+        onCancel={remove.close}
+        onConfirm={(a) => void remove.confirm(a)}
       />
     </View>
   );
 }
 
-function Section({ title, isRTL, children }: { title: string; isRTL: boolean; children: React.ReactNode }) {
+function MoreItem({ label, onPress, danger, isRTL }: { label: string; onPress: () => void; danger?: boolean; isRTL: boolean }) {
   return (
-    <View style={styles.section}>
-      <Text style={[styles.sectionTitle, isRTL && styles.rtl]}>{title}</Text>
-      <View style={styles.sectionBody}>{children}</View>
-    </View>
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.moreItem, pressed && { opacity: 0.8 }]} accessibilityRole="button">
+      <Text style={[styles.moreItemText, danger && styles.moreItemDanger, isRTL && styles.rtl]}>{label}</Text>
+    </Pressable>
   );
 }
 
 function KeyValue({ label, value, isRTL }: { label: string; value: string; isRTL: boolean }) {
   return (
-    <View style={[styles.kv, rowFlipFor(isRTL) && styles.kvRtl]}>
+    <View style={[styles.kv, rowFlipFor(isRTL) && styles.rowRtl]}>
       <Text style={[styles.kvLabel, isRTL && styles.rtl]}>{label}</Text>
       <Text style={[styles.kvValue, isRTL && styles.rtl]}>{value}</Text>
     </View>
@@ -614,7 +507,29 @@ const styles = StyleSheet.create({
   centerScreen: { flex: 1, backgroundColor: theme.colors.backgroundAlt, alignItems: "center", justifyContent: "center" },
   scroll: { flex: 1 },
   content: { padding: theme.spacing.md, paddingBottom: 60 },
-  title: { fontSize: 20, fontWeight: "800", color: theme.colors.text, marginBottom: theme.spacing.md },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: theme.spacing.sm },
+  rowRtl: { flexDirection: "row-reverse" },
+  title: { fontSize: 20, fontWeight: "800", color: theme.colors.text, flexShrink: 1 },
+  statusPill: { paddingVertical: 3, paddingHorizontal: 10, borderRadius: theme.radius.full, backgroundColor: theme.colors.surfaceElevated },
+  statusPillMuted: { backgroundColor: theme.colors.borderMuted },
+  statusPillText: { fontSize: 12, fontWeight: "800", color: theme.colors.textMuted },
+  planBlock: { marginTop: 6, marginBottom: theme.spacing.md, gap: 2 },
+  planLine: { fontSize: 15, fontWeight: "700", color: theme.colors.text },
+  planPrice: { fontSize: 15, fontWeight: "800", color: theme.colors.text },
+  planMeta: { fontSize: 13, fontWeight: "600", color: theme.colors.textMuted },
+  actions: { flexDirection: "row", alignItems: "stretch", gap: theme.spacing.sm, marginBottom: theme.spacing.md },
+  actionMain: { flexGrow: 2, flexShrink: 1, flexBasis: 0 },
+  actionBtn: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+  moreBtn: {
+    width: 52,
+    minHeight: theme.controls.minTouch,
+    borderRadius: theme.radius.full,
+    borderWidth: 1,
+    borderColor: theme.colors.borderMuted,
+    backgroundColor: theme.colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   section: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
@@ -622,30 +537,32 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.borderMuted,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
+    gap: 6,
   },
-  sectionTitle: { fontSize: 12, fontWeight: "800", color: theme.colors.textSoft, textTransform: "uppercase", marginBottom: theme.spacing.sm },
-  weekNavRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: theme.spacing.sm },
-  weekNavRowRtl: { flexDirection: "row-reverse" },
+  sectionTitle: { fontSize: 12, fontWeight: "800", color: theme.colors.textSoft, marginBottom: 2 },
+  noMargin: { marginBottom: 0 },
+  subTitle: { fontSize: 13, fontWeight: "800", color: theme.colors.text, marginTop: theme.spacing.sm },
+  weekNavRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   weekNav: { flexDirection: "row", alignItems: "center", gap: theme.spacing.xs },
-  weekNavRtl: { flexDirection: "row-reverse" },
-  weekNavBtn: { padding: 4 },
+  weekNavBtn: { padding: 6, minWidth: 32, alignItems: "center" },
   weekNavChevron: { fontSize: 16, fontWeight: "800", color: theme.colors.text },
   weekNavLabel: { fontSize: 12, fontWeight: "700", color: theme.colors.textMuted, minWidth: 92, textAlign: "center" },
   usageSpinner: { paddingVertical: theme.spacing.sm },
   meterRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.borderMuted },
-  sectionBody: { gap: 6 },
-  kv: { flexDirection: "row", justifyContent: "space-between", gap: theme.spacing.sm },
-  kvRtl: { flexDirection: "row-reverse" },
+  kv: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: theme.spacing.sm },
   kvLabel: { ...theme.typography.caption, color: theme.colors.textMuted },
-  kvValue: { fontSize: 13, fontWeight: "800", color: theme.colors.text, flexShrink: 1 },
-  allowanceLine: { fontSize: 14, fontWeight: "700", color: theme.colors.text },
-  historyLine: { ...theme.typography.caption, color: theme.colors.textMuted },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm },
-  actionBtn: { flexGrow: 1, minWidth: 120 },
-  recordPaymentBtn: { marginTop: theme.spacing.sm },
-  freezeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: theme.spacing.sm },
-  freezeText: { flexShrink: 1 },
-  freezeBtn: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
-  freezeBtnText: { fontSize: 13, fontWeight: "800", color: theme.colors.text, textDecorationLine: "underline" },
+  kvValue: { fontSize: 13, fontWeight: "800", color: theme.colors.text, flexShrink: 1, fontVariant: ["tabular-nums"] },
+  shrink: { flexShrink: 1 },
+  muted: { ...theme.typography.caption, color: theme.colors.textMuted },
+  historyToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 32 },
+  chevron: { fontSize: 14, color: theme.colors.textMuted },
+  historyBody: { gap: 4 },
+  inlineBtn: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
+  inlineBtnText: { fontSize: 13, fontWeight: "800", color: theme.colors.text, textDecorationLine: "underline" },
+  moreSheet: { padding: theme.spacing.lg, gap: 4 },
+  moreTitle: { ...theme.typography.headline, color: theme.colors.text, marginBottom: theme.spacing.sm },
+  moreItem: { minHeight: 48, justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.borderMuted },
+  moreItemText: { fontSize: 15, fontWeight: "700", color: theme.colors.text },
+  moreItemDanger: { color: theme.colors.error },
   rtl: { textAlign: "right", writingDirection: "rtl" },
 });

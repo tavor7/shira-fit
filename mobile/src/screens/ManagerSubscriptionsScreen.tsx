@@ -16,12 +16,16 @@ import { formatISODateFull } from "../lib/dateFormat";
 import type { LanguageCode } from "../i18n/translations";
 import {
   rpcListActiveSubscriptions,
-  rpcManagerSubscriptionOverviewBreakdown,
   rpcListSubscriptionHistory,
   type SubscriptionHistoryRow,
   type SubscriptionListRow,
 } from "../lib/subscriptions";
 import { rowFlipFor } from "../lib/layoutDirection";
+import { fetchPayeeSearchInfo, matchesSubscriptionSearch, type PayeeSearchMap } from "../lib/subscriptionSearch";
+import { balanceKey, fetchAccountBalances, type AccountBalanceMap } from "../lib/paymentReminders";
+import { weeklySessionsText } from "../lib/subscriptionPlanText";
+import { SegmentedChoice } from "../components/SegmentedChoice";
+import { withUnlimited } from "../lib/subscriptions";
 import { displayMoney } from "../lib/displayFormat";
 import { useScreenContentStyle } from "../hooks/useScreenLayout";
 import { usePerfScreen } from "../hooks/usePerfScreen";
@@ -59,7 +63,10 @@ export function ManagerSubscriptionsScreen() {
   usePerfScreen("manager.subscriptions", !loading);
   const [error, setError] = useState<string | null>(null);
   const [awaitingTerms, setAwaitingTerms] = useState<Set<string>>(new Set());
-  const [balances, setBalances] = useState<Map<string, number>>(new Map());
+  // The account (or family) balance, the same figure as the search chips and the payment-reminder card.
+  const [balances, setBalances] = useState<AccountBalanceMap | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "frozen" | "scheduled">("all");
+  const [searchInfo, setSearchInfo] = useState<PayeeSearchMap>(new Map());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,11 +74,14 @@ export function ManagerSubscriptionsScreen() {
     try {
       const [a, h] = await Promise.all([rpcListActiveSubscriptions(supabase), rpcListSubscriptionHistory(supabase)]);
       // The balance is extra information on the row; without it the list is still right, so a failure only hides it.
-      rpcManagerSubscriptionOverviewBreakdown(supabase)
-        .then((rows) => setBalances(Array.isArray(rows) ? new Map(rows.map((r) => [r.subscription_id, r.outstanding_ils])) : new Map()))
-        .catch(() => setBalances(new Map()));
+      fetchAccountBalances()
+        .then(setBalances)
+        .catch(() => setBalances(null));
       setActive(a);
       setHistory(h);
+      fetchPayeeSearchInfo(supabase, [...a, ...h])
+        .then(setSearchInfo)
+        .catch(() => setSearchInfo(new Map()));
       // Terms status is informational here (the server enforces the hold); a failure just hides the chip.
       rpcGetSubscriptionTermsStatus(supabase, a.map((r) => r.subscription_id))
         .then((m) => setAwaitingTerms(new Set(Object.values(m).filter((x) => x.status === "pending").map((x) => x.subscription_id))))
@@ -91,17 +101,20 @@ export function ManagerSubscriptionsScreen() {
     }, [load])
   );
 
-  const filteredActive = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return active;
-    return active.filter((r) => r.payee_display_name.toLowerCase().includes(q));
-  }, [active, query]);
+  const filteredActive = useMemo(
+    () =>
+      active.filter(
+        (r) =>
+          matchesSubscriptionSearch(r.payee_display_name, searchInfo.get(r.payee_id), query) &&
+          (statusFilter === "all" || (statusFilter === "frozen" ? r.is_frozen : r.display_status === statusFilter && !r.is_frozen))
+      ),
+    [active, query, searchInfo, statusFilter]
+  );
 
-  const filteredHistory = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return history;
-    return history.filter((r) => r.payee_display_name.toLowerCase().includes(q));
-  }, [history, query]);
+  const filteredHistory = useMemo(
+    () => history.filter((r) => matchesSubscriptionSearch(r.payee_display_name, searchInfo.get(r.payee_id), query)),
+    [history, query, searchInfo]
+  );
 
   const tabs = useMemo(
     () => [
@@ -135,6 +148,22 @@ export function ManagerSubscriptionsScreen() {
           style={styles.search}
         />
 
+        {tab === "active" ? (
+          <SegmentedChoice<"all" | "active" | "frozen" | "scheduled">
+            options={[
+              { value: "all", label: t("subscriptions.filterAll") },
+              { value: "active", label: t("subscriptions.statusActive") },
+              { value: "frozen", label: t("subscriptions.statusFrozen") },
+              { value: "scheduled", label: t("subscriptions.filterScheduled") },
+            ]}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            isRTL={isRTL}
+            accessibilityLabel={t("subscriptions.filterLabel")}
+            style={styles.filter}
+          />
+        ) : null}
+
         <FadeSlideIn key={tab} style={styles.body}>
           {loading ? (
             <View style={styles.skeletons}>
@@ -162,7 +191,8 @@ export function ManagerSubscriptionsScreen() {
                   isRTL={isRTL}
                   t={t}
                   awaitingTerms={awaitingTerms.has(row.subscription_id)}
-                  balance={balances.get(row.subscription_id)}
+                  balance={balances?.[balanceKey(row.payee_is_manual ? "manual" : "app", row.payee_id)]}
+                  familyName={searchInfo.get(row.payee_id)?.familyName ?? null}
                   onPress={() => router.push(`/(app)/manager/subscriptions/${row.subscription_id}`)}
                 />
               ))
@@ -193,6 +223,7 @@ function ActiveSubscriptionRow({
   t,
   awaitingTerms,
   balance,
+  familyName,
   onPress,
 }: {
   row: SubscriptionListRow;
@@ -200,7 +231,8 @@ function ActiveSubscriptionRow({
   isRTL: boolean;
   t: (k: string) => string;
   awaitingTerms?: boolean;
-  balance?: number;
+  balance?: { balance: number | null; is_family: boolean };
+  familyName?: string | null;
   onPress: () => void;
 }) {
   return (
@@ -225,27 +257,25 @@ function ActiveSubscriptionRow({
           </View>
         </View>
       </View>
-      <Text style={[styles.rowSub, isRTL && styles.rtl]}>{t("athleteSubscription.priceLine").replace("{price}", displayMoney(row.monthly_price_ils))}</Text>
-      <View style={[styles.rowMeta, rowFlipFor(isRTL) && styles.rowMetaRtl]}>
-        <Text style={[styles.rowMetaText, isRTL && styles.rtl]}>
-          {t("subscriptions.rowStart")}: {formatISODateFull(row.plan_start_date, language)}
+      {familyName ? (
+        <Text style={[styles.rowFamily, isRTL && styles.rtl]} numberOfLines={1}>
+          {t("subscriptions.detail.familyTag").replace("{name}", familyName)}
         </Text>
-        <Text style={[styles.rowMetaText, isRTL && styles.rtl]}>
-          {row.has_no_end_date || !row.plan_end_date
-            ? t("subscriptions.noEndDate")
-            : `${t("subscriptions.rowEnd")}: ${formatISODateFull(row.plan_end_date, language)}`}
-        </Text>
-      </View>
+      ) : null}
+      <Text style={[styles.rowSub, isRTL && styles.rtl]}>
+        {weeklySessionsText(withUnlimited(row.current_weekly_limits, row.unlimited_tiers), t).join(" · ")} ·{" "}
+        {t("athleteSubscription.priceLine").replace("{price}", displayMoney(row.monthly_price_ils))}
+      </Text>
       {row.next_billing_date ? (
         <Text style={[styles.rowMetaText, isRTL && styles.rtl]}>
           {t(row.display_status === "scheduled" ? "subscriptions.overview.firstChargeLabel" : "subscriptions.rowNextBilling")}: {formatISODateFull(row.next_billing_date, language)}
         </Text>
       ) : null}
-      {balance != null && Math.abs(balance) > 0.005 ? (
-        <Text style={[styles.rowMetaText, isRTL && styles.rtl]}>
-          {balance > 0
-            ? t("billing.balanceOwes").replace("{n}", displayMoney(balance))
-            : t("billing.balanceCredit").replace("{n}", displayMoney(-balance))}
+      {balance?.balance != null && Math.abs(balance.balance) > 0.005 ? (
+        <Text style={[styles.rowBalance, balance.balance > 0 && styles.rowOwes, isRTL && styles.rtl]}>
+          {balance.balance > 0
+            ? t(balance.is_family ? "subscriptions.rowFamilyOwes" : "billing.balanceOwes").replace("{n}", displayMoney(balance.balance))
+            : t("billing.balanceCredit").replace("{n}", displayMoney(-balance.balance))}
         </Text>
       ) : null}
     </Pressable>
@@ -319,6 +349,10 @@ const styles = StyleSheet.create({
   badgeTerms: { backgroundColor: theme.colors.warningBg },
   badgeMuted: { backgroundColor: theme.colors.borderMuted },
   badgeText: { fontSize: 11, fontWeight: "800", color: theme.colors.textMuted },
+  filter: { marginBottom: theme.spacing.md },
+  rowBalance: { fontSize: 13, fontWeight: "800", color: theme.colors.textMuted },
+  rowOwes: { color: theme.colors.error },
+  rowFamily: { fontSize: 12, fontWeight: "700", color: theme.colors.textMuted },
   rowSub: { fontSize: 14, fontWeight: "700", color: theme.colors.text },
   rowMeta: { flexDirection: "row", gap: theme.spacing.md, flexWrap: "wrap" },
   rowMetaRtl: { flexDirection: "row-reverse" },

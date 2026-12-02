@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { AppIcon } from "../AppIcon";
 import { theme } from "../../theme";
 import { useI18n } from "../../context/I18nContext";
-import { SUBSCRIPTION_TIERS, tierLabelKey, type WeeklyLimits } from "../../lib/subscriptions";
+import { isUnlimited, SUBSCRIPTION_TIERS, tierLabelKey, UNLIMITED, type WeeklyLimits } from "../../lib/subscriptions";
 import { rowFlipFor } from "../../lib/layoutDirection";
 
 type Props = {
@@ -10,6 +10,8 @@ type Props = {
   onChange: (next: WeeklyLimits) => void;
   label: string;
   hint?: string;
+  /** Only these tiers (default: all seven). */
+  tiers?: readonly (typeof SUBSCRIPTION_TIERS)[number][];
 };
 
 const MIN_WEEKLY_LIMIT = 0;
@@ -20,7 +22,7 @@ const MAX_WEEKLY_LIMIT = 999;
  * rendered as its own section, visually and logically separate from any duration/end-date field —
  * has_no_end_date (backend, generated) never appears here and never affects these values.
  */
-export function AllowancesEditor({ value, onChange, label, hint }: Props) {
+export function AllowancesEditor({ value, onChange, label, hint, tiers = SUBSCRIPTION_TIERS }: Props) {
   const { t, isRTL } = useI18n();
 
   function setTier(tier: (typeof SUBSCRIPTION_TIERS)[number], n: number) {
@@ -36,11 +38,13 @@ export function AllowancesEditor({ value, onChange, label, hint }: Props) {
 
   return (
     <View style={styles.wrap}>
-      <Text style={[styles.label, isRTL && styles.rtl]}>{label}</Text>
+      {label ? <Text style={[styles.label, isRTL && styles.rtl]}>{label}</Text> : null}
       {hint ? <Text style={[styles.hint, isRTL && styles.rtl]}>{hint}</Text> : null}
       <View style={styles.rows}>
-        {SUBSCRIPTION_TIERS.map((tier) => {
-          const current = value[tier] ?? 0;
+        {tiers.map((tier) => {
+          const raw = value[tier] ?? 0;
+          const unlimited = isUnlimited(raw);
+          const current = unlimited ? 0 : raw;
           const tierLabel = t(tierLabelKey(tier));
           return (
             <View key={tier} style={[styles.row, rowFlipFor(isRTL) && styles.rowRtl]}>
@@ -51,6 +55,9 @@ export function AllowancesEditor({ value, onChange, label, hint }: Props) {
                   (like iOS's native stepper), not a reading-direction element — keeping minus
                   on the left and plus on the right in both languages also avoids fragile
                   corner-radius/border-seam mirroring for no real benefit. */}
+              {unlimited ? (
+                <Text style={[styles.unlimitedText, isRTL && styles.rtl]}>{t("subscriptions.sessions.unlimited")}</Text>
+              ) : (
               <View style={styles.stepper}>
                 <Pressable
                   onPress={() => setTier(tier, current - 1)}
@@ -100,6 +107,16 @@ export function AllowancesEditor({ value, onChange, label, hint }: Props) {
                   )}
                 </Pressable>
               </View>
+              )}
+              <Pressable
+                onPress={() => onChange({ ...value, [tier]: unlimited ? 0 : UNLIMITED })}
+                style={({ pressed }) => [styles.unlimitedToggle, unlimited && styles.unlimitedToggleOn, pressed && { opacity: 0.85 }]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: unlimited }}
+                accessibilityLabel={`${t("subscriptions.sessions.unlimited")} ${tierLabel}`}
+              >
+                <Text style={[styles.unlimitedToggleText, unlimited && styles.unlimitedToggleTextOn]}>∞</Text>
+              </Pressable>
             </View>
           );
         })}
@@ -144,5 +161,18 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   inputRtl: { textAlign: "center" },
+  unlimitedText: { fontSize: 14, fontWeight: "800", color: theme.colors.text, minWidth: 132, textAlign: "center" },
+  unlimitedToggle: {
+    width: 36,
+    height: 36,
+    borderRadius: theme.radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  unlimitedToggleOn: { backgroundColor: theme.colors.cta, borderColor: theme.colors.cta },
+  unlimitedToggleText: { fontSize: 18, fontWeight: "800", color: theme.colors.textMuted },
+  unlimitedToggleTextOn: { color: theme.colors.ctaText },
   rtl: { textAlign: "right", writingDirection: "rtl" },
 });

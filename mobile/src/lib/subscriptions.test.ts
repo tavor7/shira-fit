@@ -95,7 +95,8 @@ describe("subscriptions: validateCreateSubscriptionInput", () => {
   });
 
   it("rejects a non-integer or negative allowance", () => {
-    const errors1 = validateCreateSubscriptionInput(baseInput({ allowances: { pair: -1 } }));
+    // -1 is the draft marker for "unlimited" (UNLIMITED); any other negative number is invalid.
+    const errors1 = validateCreateSubscriptionInput(baseInput({ allowances: { pair: -2 } }));
     expect(errors1.some((e) => e.field === "allowance_pair")).toBe(true);
     const errors2 = validateCreateSubscriptionInput(baseInput({ allowances: { pair: 2.5 } }));
     expect(errors2.some((e) => e.field === "allowance_pair")).toBe(true);

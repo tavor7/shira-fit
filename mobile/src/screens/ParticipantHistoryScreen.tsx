@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PaymentReminderCard } from "../components/PaymentReminderCard";
+import { AthleteSubscriptionLink } from "../components/subscriptions/AthleteSubscriptionLink";
 import { AccountBalanceChip, useAccountBalances } from "../components/AccountBalanceChip";
 import { balanceKey } from "../lib/paymentReminders";
 import { View, Text, SectionList, Pressable, Platform, Linking } from "react-native";
@@ -1476,6 +1477,8 @@ export default function ParticipantHistoryScreen({
                 </View>
               ) : null}
             </View>
+
+            {isManagerHistory && athleteId ? <AthleteSubscriptionLink key={athleteId} payeeId={athleteId} payeeIsManual={payeeIsManual} /> : null}
 
             {isManagerHistory && athleteId ? (
               <PaymentReminderCard

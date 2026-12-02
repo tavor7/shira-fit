@@ -177,9 +177,9 @@ export function AthleteSubscriptionScreen() {
                 <WeeklyAllowanceMeter
                   title={t(tierLabelKey(tier.tier))}
                   used={tier.used}
-                  limit={tier.weeklyLimit}
-                  usedLabel={usedOfLimitLabel(tier.used, tier.weeklyLimit, t)}
-                  statusLabel={tier.exhausted ? t("athleteSubscription.allowanceUsedUp") : sessionsLeftLabel(tier.remaining, t)}
+                  limit={tier.unlimited ? Math.max(tier.used, 1) : tier.weeklyLimit}
+                  usedLabel={tier.unlimited ? t("subscriptions.sessions.usedThisWeek").replace("{n}", String(tier.used)) : usedOfLimitLabel(tier.used, tier.weeklyLimit, t)}
+                  statusLabel={tier.unlimited ? t("subscriptions.sessions.unlimited") : tier.exhausted ? t("athleteSubscription.allowanceUsedUp") : sessionsLeftLabel(tier.remaining, t)}
                   noteLabel={
                     tier.extra > 0
                       ? extraSessionsLabel(tier.extra, t)
@@ -227,12 +227,18 @@ export function AthleteSubscriptionScreen() {
                   <WeeklyAllowanceMeter
                     title={t(tierLabelKey(tier.tier))}
                     used={tier.used}
-                    limit={tier.weeklyLimit}
-                    usedLabel={t("athleteSubscription.bookedOfLimit")
-                      .replace("{used}", String(tier.used))
-                      .replace("{limit}", String(tier.weeklyLimit))}
+                    limit={tier.unlimited ? Math.max(tier.used, 1) : tier.weeklyLimit}
+                    usedLabel={
+                      tier.unlimited
+                        ? t("subscriptions.sessions.usedThisWeek").replace("{n}", String(tier.used))
+                        : t("athleteSubscription.bookedOfLimit").replace("{used}", String(tier.used)).replace("{limit}", String(tier.weeklyLimit))
+                    }
                     statusLabel={
-                      tier.exhausted ? t("athleteSubscription.nextWeekAllBooked") : sessionsLeftNextWeekLabel(tier.remaining, t)
+                      tier.unlimited
+                        ? t("subscriptions.sessions.unlimited")
+                        : tier.exhausted
+                          ? t("athleteSubscription.nextWeekAllBooked")
+                          : sessionsLeftNextWeekLabel(tier.remaining, t)
                     }
                     noteLabel={tier.extra > 0 ? extraSessionsLabel(tier.extra, t) : undefined}
                     exhausted={tier.exhausted}
