@@ -159,6 +159,49 @@ describe("computeBillingSummary", () => {
     expect(summary.expected).toBe(100);
   });
 
+  // The balance (_period_merged_athlete_finance) charges every charged cancellation; the report must agree with it.
+  it("counts a charged cancellation even when the 12h flag is false", () => {
+    const regs = [
+      makeRow({ reg_status: "cancelled", cancellation_within_12h: false, cancellation_charged: true, max_participants: 4 }),
+    ];
+    const summary = computeBillingSummary(regs, [], globalTiers, [], [], {}, {}, {}, () => false);
+    expect(summary.expected).toBe(100);
+  });
+
+  it("does not count a waived late cancellation", () => {
+    const regs = [
+      makeRow({ reg_status: "cancelled", cancellation_within_12h: true, cancellation_charged: false, max_participants: 4 }),
+    ];
+    const summary = computeBillingSummary(regs, [], globalTiers, [], [], {}, {}, {}, () => false);
+    expect(summary.expected).toBe(0);
+  });
+
+  it("counts both the attended session and a charged cancellation from before re-registering", () => {
+    const regs = [
+      makeRow({ reg_status: "active", attended: true, cancellation_charged: true, max_participants: 4 }),
+    ];
+    const summary = computeBillingSummary(regs, [], globalTiers, [], [], {}, {}, {}, () => false);
+    expect(summary.expected).toBe(200);
+  });
+
+  it("does not count a manual row's cancellation, which belongs to its linked app user's own row", () => {
+    const regs = [
+      makeRow({ reg_status: "active", attended: true, cancellation_charged: true, max_participants: 4 }),
+    ];
+    const summary = computeBillingSummary(regs, [], globalTiers, [], [], {}, {}, {}, () => true);
+    expect(summary.expected).toBe(100);
+  });
+
+  it("does not charge a covered session's cancellation", () => {
+    const regs = [
+      makeRow({ reg_status: "cancelled", cancellation_charged: true, max_participants: 4 }),
+    ];
+    const summary = computeBillingSummary(
+      regs, [], globalTiers, [], [], {}, {}, {}, () => false, undefined, undefined, new Set([regs[0].registration_id])
+    );
+    expect(summary.expected).toBe(0);
+  });
+
   it("adds a collected cancellation penalty to received, grouped as 'other' when no payment method was recorded", () => {
     const regs = [makeRow({ cancellation_penalty_collected: 60 })];
     const summary = computeBillingSummary(regs, [], [], [], [], {}, {}, {}, () => false);
