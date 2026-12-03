@@ -300,7 +300,13 @@ export default function ParticipantHistoryScreen({
       }
       if (data?.ok !== true) {
         const code = String(data?.error ?? "failed");
-        showError(code === "not_late_cancellation" ? t("managerSession.notLateCancellationError") : code);
+        showError(
+          code === "not_late_cancellation"
+            ? t("managerSession.notLateCancellationError")
+            : code === "already_charged"
+              ? t("managerSession.alreadyChargedError")
+              : code
+        );
         return;
       }
       await load({ silent: true });

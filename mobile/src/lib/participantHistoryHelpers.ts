@@ -146,15 +146,16 @@ export function computeBillingSummary(
     // double-counted with the charge.
     if (coveredRegistrationIds?.has(r.registration_id)) continue;
     const cap = typeof r.max_participants === "number" ? r.max_participants : null;
-    const lateCancelOwes =
-      r.reg_status === "cancelled" &&
-      r.cancellation_within_12h === true &&
-      r.cancellation_charged === true;
-    const owes =
+    // Same rule as the balance (_period_merged_athlete_finance): a charged cancellation owes the session price, whatever
+    // the 12h flag says and even if the athlete re-registered afterwards. The server allows one charged cancellation per
+    // session and athlete, and the history row carries it. A manual row's cancellation is its linked app user's, which
+    // that user's own row already counts.
+    const lateCancelOwes = r.cancellation_charged === true && !isManualRow(r);
+    const sessionOwes =
       (r.reg_status === "active" && r.attended === true) ||
-      (r.reg_status === "active" && r.attended === false && r.charge_no_show === true) ||
-      lateCancelOwes;
-    if (!owes || cap === null || cap <= 0) continue;
+      (r.reg_status === "active" && r.attended === false && r.charge_no_show === true);
+    const units = (sessionOwes ? 1 : 0) + (lateCancelOwes ? 1 : 0);
+    if (units === 0 || cap === null || cap <= 0) continue;
     const sessionDate = r.session_date;
     const memberKey = memberKeyForRow?.(r) ?? null;
     const rowAthleteTiers =
@@ -171,8 +172,8 @@ export function computeBillingSummary(
         globalTiers,
         globalKickboxTiers,
       });
-    if (price === null) missingRuleCount += 1;
-    else expected += price;
+    if (price === null) missingRuleCount += units;
+    else expected += price * units;
   }
   // Subscription charges (recurring/proration, net of reversals) are an additional
   // debt-feed line item, attributed to the billing period they were posted for — not

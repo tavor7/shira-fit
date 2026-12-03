@@ -483,6 +483,7 @@ export const OPERATION_RULES: Readonly<Record<string, Readonly<Record<string, Ru
     subscription_limit_exceeded: B,
   },
   manager_set_cancellation_charge: {
+    already_charged: [B, "One charged cancellation per session per athlete: the athlete re-registered and cancelled again, and the other cancellation already carries the charge."],
     not_found: [B, "Looks a row up by an id the UI took from a list it displayed earlier; absence means the row was deleted/changed in the meantime (stale reference), an expected state."],
     not_late_cancellation: B,
     session_not_found: [T, "The row references the session through a FOREIGN KEY ... ON DELETE CASCADE (session_notes, cancellations) or the caller has already locked the session row (subscription_reserve_or_reject), so this branch is unreachable unless an invariant is violated."],

@@ -1421,6 +1421,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     "managerSession.lateCancelBadge": "Late cancellation (<12h before session)",
     "managerSession.notLateCancellationError":
       "This cancellation is outside the late window on the server. If you still see this after an update, contact support.",
+    "managerSession.alreadyChargedError": "This session is already charged for another cancellation by this athlete.",
     "managerSession.cancelChargeWaive": "Waive fee",
     "managerSession.cancelChargeApply": "Charge fee",
     "managerSession.penaltyCollected": "Collected: {amount}",
@@ -4030,6 +4031,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     "managerSession.lateCancelBadge": "ביטול מאוחר (<12ש׳ לפני האימון)",
     "managerSession.notLateCancellationError":
       "הביטול לא נמצא בחלון המאוחר בשרת. אם זה ממשיך אחרי עדכון, פנו לתמיכה.",
+    "managerSession.alreadyChargedError": "המתאמן כבר חויב על ביטול אחר של האימון הזה.",
     "managerSession.cancelChargeWaive": "ללא חיוב",
     "managerSession.cancelChargeApply": "לחייב",
     "managerSession.penaltyCollected": "נגבה: {amount}",
