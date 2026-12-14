@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { theme } from "../../theme";
 import { useI18n } from "../../context/I18nContext";
@@ -34,8 +34,11 @@ type Props = {
 export function SubscriptionPreviewSheet({ visible, preview, busy, notice, confirmLabel, destructive, onCancel, onConfirm }: Props) {
   const { t, language, isRTL } = useI18n();
   const [futureAction, setFutureAction] = useState<FutureAction | null>(null);
+  const [choiceMissing, setChoiceMissing] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
   useEffect(() => {
     setFutureAction(null);
+    setChoiceMissing(false);
   }, [preview]);
 
   const arrow = isRTL ? "←" : "→";
@@ -52,7 +55,7 @@ export function SubscriptionPreviewSheet({ visible, preview, busy, notice, confi
   return (
     <AppModal visible={visible} onClose={onCancel} variant="dialog" scrollContent="short" backdropAccessibilityLabel={t("common.cancel")}>
       <View style={styles.card}>
-        <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+        <ScrollView ref={scrollRef} style={styles.body} contentContainerStyle={styles.bodyContent}>
           <Text style={[styles.title, isRTL && styles.rtl]} accessibilityRole="header">
             {t("subscriptions.preview.title")}
           </Text>
@@ -154,16 +157,27 @@ export function SubscriptionPreviewSheet({ visible, preview, busy, notice, confi
                     label={t("subscriptions.futureRegs.optionRemoveTitle")}
                     detail={t("subscriptions.futureRegs.optionRemoveDesc")}
                     selected={futureAction === "remove"}
-                    onPress={() => setFutureAction("remove")}
+                    onPress={() => {
+                      setFutureAction("remove");
+                      setChoiceMissing(false);
+                    }}
                     isRTL={isRTL}
                   />
                   <Choice
                     label={t("subscriptions.futureRegs.optionChargeTitle")}
                     detail={t("subscriptions.preview.keepAtRegularPrice").replace("{amount}", money(futureTotal))}
                     selected={futureAction === "charge_regular_price"}
-                    onPress={() => setFutureAction("charge_regular_price")}
+                    onPress={() => {
+                      setFutureAction("charge_regular_price");
+                      setChoiceMissing(false);
+                    }}
                     isRTL={isRTL}
                   />
+                  {choiceMissing ? (
+                    <Text style={[styles.notice, isRTL && styles.rtl]} accessibilityRole="alert">
+                      {t("subscriptions.futureRegs.chooseFirst")}
+                    </Text>
+                  ) : null}
                 </Block>
               ) : null}
             </>
@@ -175,9 +189,16 @@ export function SubscriptionPreviewSheet({ visible, preview, busy, notice, confi
           {preview && !preview.blocked && !preview.no_change ? (
             <PrimaryButton
               label={confirmLabel}
-              onPress={() => onConfirm(needsChoice ? futureAction : null)}
+              onPress={() => {
+                // The choice sits below the fold on small screens: a disabled button gave no clue why tapping did nothing.
+                if (needsChoice && !futureAction) {
+                  setChoiceMissing(true);
+                  scrollRef.current?.scrollToEnd({ animated: true });
+                  return;
+                }
+                onConfirm(needsChoice ? futureAction : null);
+              }}
               loading={busy}
-              disabled={needsChoice && !futureAction}
               variant={destructive ? "danger" : "cta"}
               style={styles.btn}
             />
