@@ -26,6 +26,8 @@ type Row = {
   phone: string;
   created_at: string | null;
   health_declaration_confirmed_at: string | null;
+  /** Sign-up email, so two sign-ups by the same person (e.g. one with a typo) can be told apart. */
+  email?: string | null;
 };
 
 /** Local calendar date (YYYY-MM-DD) of a timestamp, for the signup date. */
@@ -78,13 +80,20 @@ export default function ApproveAthletesScreen() {
   const { showToast } = useToast();
 
   const load = useCallback(async () => {
-    const { data } = await supabase
-      .from("profiles")
-      .select("user_id, username, full_name, phone, created_at, health_declaration_confirmed_at")
-      .eq("role", "athlete")
-      .eq("approval_status", "pending")
-      .order("created_at", { ascending: true });
-    setRows((data as Row[]) ?? []);
+    const [{ data }, emails] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("user_id, username, full_name, phone, created_at, health_declaration_confirmed_at")
+        .eq("role", "athlete")
+        .eq("approval_status", "pending")
+        .order("created_at", { ascending: true }),
+      // Emails are a help, not a requirement: if this lookup fails the list still shows.
+      supabase.rpc("manager_pending_athlete_emails"),
+    ]);
+    const emailById = new Map(
+      ((emails.data as { user_id: string; email: string | null }[] | null) ?? []).map((e) => [e.user_id, e.email])
+    );
+    setRows(((data as Row[]) ?? []).map((r) => ({ ...r, email: emailById.get(r.user_id) ?? null })));
   }, []);
 
   const loadHistory = useCallback(async () => {
@@ -249,6 +258,11 @@ export default function ApproveAthletesScreen() {
             <AppText variant="secondary" isRTL={isRTL} style={styles.meta}>
               {[item.phone, item.username ? `@${item.username}` : ""].filter(Boolean).join(" · ")}
             </AppText>
+            {item.email ? (
+              <AppText variant="secondary" isRTL={isRTL} style={styles.meta} selectable>
+                {item.email}
+              </AppText>
+            ) : null}
             <View style={[styles.facts, rowFlipFor(isRTL) && styles.rowRtl]}>
               {item.created_at ? (
                 <AppText variant="caption" muted isRTL={isRTL}>
