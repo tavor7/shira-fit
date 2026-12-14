@@ -207,6 +207,7 @@ export default function DocumentsInvoicesScreen() {
   const { job: bulkJob, runJob: runBulkJob, cancelJob: cancelBulkJob } = useBulkJobs();
   const bulkRegenProgress = bulkJob?.key === "regenerateAllReceiptPdfs" ? bulkJob : null;
   const bulkRegenBusy = bulkRegenProgress !== null;
+  const missingPdfProgress = bulkJob?.key === "createMissingReceiptPdfs" ? bulkJob : null;
   const regenFetchingRef = useRef(false);
   const [regenAllDates, setRegenAllDates] = useState(true);
   const [regenDateStart, setRegenDateStart] = useState(defaultRange.start);
@@ -656,6 +657,55 @@ export default function DocumentsInvoicesScreen() {
             ? `${succeeded} מתוך ${targets.length} PDF-ים נוצרו מחדש${failed ? ` · ${failed} נכשלו` : ""}`
             : `${succeeded} of ${targets.length} PDFs regenerated${failed ? ` · ${failed} failed` : ""}`,
         variant: failed ? "info" : "success",
+      });
+    });
+  }
+
+  /** Creates the PDF of every active receipt that has none (e.g. issued while PDF creation was failing). Never touches a
+   * receipt that already has a PDF, so it is safe in operational mode too. */
+  async function createMissingPdfs() {
+    if (bulkJob || regenFetchingRef.current) return;
+    regenFetchingRef.current = true;
+    const targets: DocumentRow[] = [];
+    try {
+      for (let offset = 0; ; offset += 500) {
+        const page = await listDocuments({ limit: 500, offset });
+        targets.push(...page.rows.filter((d) => d.status === "ACTIVE" && !d.pdf_url));
+        if (page.rows.length < 500) break;
+      }
+    } catch (e) {
+      regenFetchingRef.current = false;
+      showToast({ message: t("common.error"), detail: e instanceof Error ? e.message : undefined, variant: "error" });
+      return;
+    }
+    regenFetchingRef.current = false;
+    if (targets.length === 0) {
+      showToast({ message: t("ui.documentsInvoices.noMissingPdfs"), variant: "info" });
+      return;
+    }
+    await runBulkJob("createMissingReceiptPdfs", targets.length, async (setDone, isCancelled) => {
+      let failed = 0;
+      let lastError: string | undefined;
+      let i = 0;
+      for (; i < targets.length; i++) {
+        if (isCancelled()) break;
+        try {
+          await invokeGenerateDocumentPdf(targets[i].id, false);
+        } catch (e) {
+          failed += 1;
+          lastError = e instanceof Error ? e.message : undefined;
+        }
+        setDone(i + 1);
+      }
+      await load();
+      const succeeded = i - failed;
+      showToast({
+        message: t("ui.documentsInvoices.missingPdfsResult")
+          .replace("{done}", String(succeeded))
+          .replace("{total}", String(targets.length))
+          .replace("{failed}", failed ? t("ui.documentsInvoices.missingPdfsFailed").replace("{n}", String(failed)) : ""),
+        detail: lastError,
+        variant: failed ? "error" : "success",
       });
     });
   }
@@ -1145,6 +1195,38 @@ export default function DocumentsInvoicesScreen() {
         consentEnabled={!!settingsForm.request_consent_from_existing_users}
         addressEnabled={!!settingsForm.request_address_from_existing_users}
       />
+
+      {isManager ? (
+        <SectionCard label={t("ui.documentsInvoices.missingPdfsTitle")}>
+          <Text style={[styles.filterHint, isRTL && styles.rtl]}>{t("ui.documentsInvoices.missingPdfsHint")}</Text>
+          {missingPdfProgress ? (
+            <>
+              <View style={styles.bulkRegenProgressRow}>
+                <ActivityIndicator size="small" color={theme.colors.cta} />
+                <Text style={[styles.bulkRegenProgressText, isRTL && styles.rtl]}>
+                  {missingPdfProgress.cancelling
+                    ? t("ui.documentsInvoices.cancelling")
+                    : t("ui.documentsInvoices.missingPdfsProgress")
+                        .replace("{done}", String(missingPdfProgress.done))
+                        .replace("{total}", String(missingPdfProgress.total))}
+                </Text>
+              </View>
+              <PrimaryButton
+                label={t("ui.documentsInvoices.cancel")}
+                onPress={() => cancelBulkJob("createMissingReceiptPdfs")}
+                disabled={missingPdfProgress.cancelling}
+                variant="ghost"
+              />
+            </>
+          ) : (
+            <PrimaryButton
+              label={t("ui.documentsInvoices.missingPdfsButton")}
+              onPress={() => void createMissingPdfs()}
+              disabled={!!bulkJob || regenFetchingRef.current}
+            />
+          )}
+        </SectionCard>
+      ) : null}
 
       {isManager && !settings?.is_operational ? (
         <SectionCard label={t("ui.documentsInvoices.regenerateAllReceiptPdfs")}>
