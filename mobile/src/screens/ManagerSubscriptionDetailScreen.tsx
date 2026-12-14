@@ -334,11 +334,20 @@ export function ManagerSubscriptionDetailScreen() {
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, isRTL && styles.rtl]}>{t("subscriptions.detail.overview")}</Text>
           <KeyValue label={t("subscriptions.rowStart")} value={formatISODateFull(current?.plan_start_date ?? "", language)} isRTL={isRTL} />
-          <KeyValue
-            label={t("subscriptions.rowEnd")}
-            value={current?.has_no_end_date || !current?.effective_plan_end_date ? t("subscriptions.noEndDate") : formatISODateFull(current.effective_plan_end_date, language)}
-            isRTL={isRTL}
-          />
+          {current?.stopped_effective_date ? (
+            // A stop overrides the configured end: show the date coverage ends from, as the stop sheet named it.
+            <KeyValue
+              label={t("subscriptions.stop.effectiveDateLabel")}
+              value={formatISODateFull(current.stopped_effective_date, language)}
+              isRTL={isRTL}
+            />
+          ) : (
+            <KeyValue
+              label={t("subscriptions.rowEnd")}
+              value={current?.has_no_end_date || !current?.effective_plan_end_date ? t("subscriptions.noEndDate") : formatISODateFull(current.effective_plan_end_date, language)}
+              isRTL={isRTL}
+            />
+          )}
           <KeyValue
             label={t("subscriptions.detail.billingDay")}
             value={t("subscriptions.detail.billingDayValue").replace("{day}", String(current?.anchor_day ?? ""))}
