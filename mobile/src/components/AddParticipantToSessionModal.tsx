@@ -161,6 +161,7 @@ export function AddParticipantToSessionModal({ sessionId, visible, onClose, onAd
         .from("profiles")
         .select("user_id, full_name, username, phone")
         .in("role", ["athlete", "coach"])
+        .is("disabled_at", null)
         .order("full_name", { ascending: true })
         .limit(50);
       if (term.length > 0) {
