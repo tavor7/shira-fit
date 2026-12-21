@@ -38,6 +38,7 @@ import { createLoadSequencer, showInitialSkeleton } from "../../../src/lib/scree
 import { UserScopedScreen } from "../../../src/components/UserScopedScreen";
 import { RefreshFailedNotice } from "../../../src/components/RefreshFailedNotice";
 import { ErrorState } from "../../../src/components/EmptyState";
+import { GiveawayHomeCard } from "../../../src/components/giveaway/GiveawayHomeCard";
 import { isStaffWeekLoaded, needsEarlierStaffRange, staffCalendarFromDate } from "../../../src/lib/staffCalendarRange";
 
 export default function ManagerSessionsScreen() {
@@ -270,6 +271,7 @@ function ManagerSessionsScreenContent() {
         <View style={styles.activeUsersWrap}>
           <ActiveUsersIndicator />
         </View>
+        <GiveawayHomeCard style={styles.alertsWrap} />
         {showPriorityAlerts ? (
           <View style={styles.alertsWrap}>
             <HomePriorityAlerts

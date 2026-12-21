@@ -87,6 +87,7 @@ export const DELEGATES: Readonly<Record<string, readonly string[]>> = {
  * emitters must be reviewed as relay vs consumed. Several of these are known follow-ups (see README "Open follow-ups").
  */
 export const CONSUMED_CALLS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  conduct_giveaway_draw: { _giveaway_random_index: "called only after the draw has checked n >= 2, so the picker's n < 1 guard cannot fire" },
   _subscription_apply_change: { subscription_delete_impact: "read for its fingerprint and the upcoming bookings to confirm; never relayed" },
   preview_subscription_change: {
     subscription_delete_impact: "shown to the manager as delete_impact; its codes are not relayed",
@@ -173,6 +174,45 @@ export const DYNAMIC_ERROR_SITES: Readonly<Record<string, readonly string[]>> = 
  * (technical / uncertain / overrides) so that a reviewer sees the evidence next to the decision.
  */
 export const OPERATION_RULES: Readonly<Record<string, Readonly<Record<string, RuleEntry>>>> = {
+  // Giveaways (20261221120000).
+  giveaway_save: {
+    invalid_details: V,
+    invalid_content: V,
+    invalid_participants: V,
+    too_many_participants: V,
+    duplicate_participant: V,
+    not_found: [B, "Stale reference: another manager deleted the giveaway since the editor loaded."],
+    not_editable: [B, "The giveaway was drawn or cancelled since the editor loaded; entries and time are locked."],
+    version_conflict: [B, "Another manager saved the giveaway since the editor loaded; the manager reloads and retries."],
+  },
+  giveaway_update_content: {
+    invalid_details: V,
+    invalid_content: V,
+    not_found: [B, "Stale reference: the giveaway was deleted since the editor loaded."],
+    version_conflict: [B, "Another manager saved the giveaway since the editor loaded."],
+  },
+  giveaway_reschedule: {
+    not_found: [B, "Stale reference: the giveaway was deleted."],
+    not_editable: [B, "The giveaway was drawn or cancelled; its time can no longer change."],
+  },
+  giveaway_set_cancelled: {
+    not_found: [B, "Stale reference: the giveaway was deleted."],
+    already_drawn: [B, "A drawn giveaway cannot be cancelled; it can still be deleted."],
+  },
+  giveaway_delete: {
+    not_found: [B, "Already deleted, e.g. by another manager or a double tap."],
+  },
+  conduct_giveaway_draw: {
+    not_found: [B, "Stale reference: the giveaway was deleted before the draw."],
+    cancelled: [B, "The giveaway was cancelled before the draw started."],
+    not_enough_participants: V,
+  },
+  _giveaway_draws_guard: {
+    giveaway_draw_immutable: [T, "Raised only by a direct UPDATE/DELETE of a saved draw; no app path does that, so it signals a bug or tampering."],
+  },
+  _giveaway_random_index: {
+    giveaway_random_index_invalid_n: [T, "Guard for n < 1; the draw only calls it with n >= 2."],
+  },
   _subscription_apply_change: {
     unsupported_change: [T, "Only reachable through preview/apply_subscription_change with a change kind the app never sends; a client bug, not a user outcome."],
   },

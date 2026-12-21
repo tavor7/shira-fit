@@ -47,14 +47,27 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const sessionId = event.notification.data?.session_id;
-  const targetUrl = sessionId ? `/?session_id=${sessionId}` : "/";
+  const data = event.notification.data || {};
+  const sessionId = data.session_id;
+  // Giveaway "it's time" pushes carry the giveaway's in-app path; only same-origin app paths are followed.
+  const appPath = data.kind === "giveaway_due" && typeof data.url === "string" && /^\/manager\/giveaways\/[0-9a-f-]{36}$/i.test(data.url) ? data.url : null;
+  const targetUrl = appPath || (sessionId ? `/?session_id=${sessionId}` : "/");
 
   event.waitUntil(
     (async () => {
       const clientsList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of clientsList) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          const focused = await client.focus();
+          if (appPath && "navigate" in focused) {
+            try {
+              await focused.navigate(appPath);
+            } catch {
+              // Navigation refused (e.g. uncontrolled client): the app still shows the due banner.
+            }
+          }
+          return focused;
+        }
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })()

@@ -1,5 +1,6 @@
 import { systemIssuesEn, systemIssuesHe } from "./systemIssues";
 import { backupManagementEn, backupManagementHe } from "./backupManagement";
+import { giveawaysEn, giveawaysHe } from "./giveaways";
 
 export type LanguageCode = "en" | "he";
 
@@ -2627,6 +2628,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     "ui.timePickerField.cancel2": "Cancel",
     "ui.timePickerField.done2": "Done",
     ...systemIssuesEn,
+    ...giveawaysEn,
     ...backupManagementEn,
   },
   he: {
@@ -5240,6 +5242,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     "ui.timePickerField.cancel2": "ביטול",
     "ui.timePickerField.done2": "אישור",
     ...systemIssuesHe,
+    ...giveawaysHe,
     ...backupManagementHe,
   },
 };

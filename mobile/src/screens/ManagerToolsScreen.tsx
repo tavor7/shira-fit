@@ -17,6 +17,7 @@ const tools: Tool[] = [
   { titleKey: "menu.athleteActivity", subtitleKey: "managerTools.athleteActivitySub", path: "/(app)/manager/participant-history", icon: "search-outline" },
   { titleKey: "menu.coachHistory", subtitleKey: "managerTools.coachHistorySub", path: "/(app)/manager/coach-sessions-report", icon: "bar-chart-outline" },
   { titleKey: "menu.openingSchedule", subtitleKey: "managerTools.openingScheduleSub", path: "/(app)/manager/opening-schedule", icon: "time-outline" },
+  { titleKey: "menu.giveaways", subtitleKey: "managerTools.giveawaysSub", path: "/(app)/manager/giveaways", icon: "gift-outline" },
 ];
 
 const superUserTool: Tool = {
