@@ -4,7 +4,7 @@
  * gesture means a stray tap while setting up a screen recording never starts the draw.
  */
 import { useEffect, useRef } from "react";
-import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
+import { Animated, Easing, Platform, Pressable, StyleSheet, View } from "react-native";
 import { TIMING } from "../../lib/giveaways/reel";
 import { giveawayHaptics } from "../../lib/giveaways/haptics";
 import { gradient, STAGE } from "./stageKit";
@@ -106,6 +106,7 @@ export function HoldToStart({ size, disabled, onComplete, accessibilityLabel, st
 }
 
 const styles = StyleSheet.create({
-  hit: { alignItems: "center", justifyContent: "center" },
+  // touch-action none: on touch screens a slight drift must not turn the hold into a scroll and cancel it.
+  hit: { alignItems: "center", justifyContent: "center", ...(Platform.OS === "web" ? ({ touchAction: "none", cursor: "pointer" } as object) : null) },
   spoke: { position: "absolute", left: 0, top: 0, alignItems: "center" },
 });
