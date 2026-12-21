@@ -17,6 +17,7 @@ import { SegmentedChoice } from "../components/SegmentedChoice";
 import { EmptyState, ErrorState } from "../components/EmptyState";
 import { ListRowSkeleton } from "../components/ListRowSkeleton";
 import { FadeSlideIn } from "../components/FadeSlideIn";
+import { ManagerStudioSetupTabs } from "../components/ManagerOverviewTabs";
 import { rowFlipFor } from "../lib/layoutDirection";
 import { formatDateTimeForDisplay } from "../lib/dateFormat";
 import { countdownParts, timingState } from "../lib/giveaways/schedule";
@@ -87,6 +88,7 @@ export default function GiveawaysListScreen() {
       contentContainerStyle={[styles.content, content]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={theme.colors.text} />}
     >
+      <ManagerStudioSetupTabs />
       <AppText variant="display" isRTL={isRTL}>{t("giveaways.list.title")}</AppText>
       <AppText variant="secondary" muted isRTL={isRTL}>{t("giveaways.list.hint")}</AppText>
       <PrimaryButton label={t("giveaways.list.new")} onPress={() => router.push("/(app)/manager/giveaways/new" as never)} />
