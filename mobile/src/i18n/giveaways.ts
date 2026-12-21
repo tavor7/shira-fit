@@ -2,6 +2,7 @@
 export const giveawaysEn: Record<string, string> = {
   "menu.giveaways": "Giveaways",
   "managerTools.giveawaysSub": "Run prize draws and present them full screen",
+  "setup.desc.giveaways": "Prize draws presented full screen",
   "screen.giveaways": "Giveaways",
   "screen.giveawayNew": "New giveaway",
   "screen.giveawayEdit": "Edit giveaway",
@@ -200,6 +201,7 @@ export const giveawaysEn: Record<string, string> = {
 export const giveawaysHe: Record<string, string> = {
   "menu.giveaways": "הגרלות",
   "managerTools.giveawaysSub": "הגרלות פרסים עם הצגה במסך מלא",
+  "setup.desc.giveaways": "הגרלות פרסים עם הצגה במסך מלא",
   "screen.giveaways": "הגרלות",
   "screen.giveawayNew": "הגרלה חדשה",
   "screen.giveawayEdit": "עריכת הגרלה",

@@ -432,6 +432,14 @@ export function useStudioSetupItems(): StudioSetupItem[] {
         isActive: (p) => startsWithAny(p, ["/manager/birthday-messages"]),
       },
       {
+        id: "giveaways",
+        label: t("menu.giveaways"),
+        icon: "trophy-outline",
+        description: t("setup.desc.giveaways"),
+        href: "/(app)/manager/giveaways",
+        isActive: (p) => startsWithAny(p, ["/manager/giveaways"]),
+      },
+      {
         id: "whatsapp",
         label: t("menu.whatsappRollout"),
         icon: "logo-whatsapp",

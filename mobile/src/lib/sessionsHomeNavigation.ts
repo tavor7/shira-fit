@@ -68,6 +68,7 @@ export const STUDIO_SETUP_ITEM_PATHS = [
   "/manager/subscription-settings",
   "/manager/opening-schedule",
   "/manager/birthday-messages",
+  "/manager/giveaways",
   "/manager/whatsapp-rollout",
   "/manager/legal-settings",
   "/manager/system-issues",
