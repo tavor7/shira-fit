@@ -54,9 +54,6 @@ export const CONTENT_FIELD_BY_KEY: Readonly<Record<ContentFieldKey, ContentField
   CONTENT_FIELDS.map((f) => [f.key, f])
 ) as Record<ContentFieldKey, ContentFieldDef>;
 
-/** Fields shown in the simple editor; the rest live under "Advanced". */
-export const ESSENTIAL_FIELDS: readonly ContentFieldKey[] = ["intro_subtitle", "winner_headline", "congrats_message", "closing_message"];
-
 /** Defaults. An empty string means "nothing unless the manager writes something" (shown as empty, not as hidden). */
 export const DEFAULT_TEXT: Readonly<Record<GiveawayLanguage, Readonly<Record<ContentFieldKey, string>>>> = {
   en: {

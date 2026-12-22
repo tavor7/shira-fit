@@ -16,6 +16,7 @@ import { useAuth } from "../../../src/context/AuthContext";
 import { useI18n } from "../../../src/context/I18nContext";
 import { mergeStaffHomeAlerts, type HomePriorityAlertItem } from "../../../src/lib/homePriorityAlerts";
 import { HomePriorityAlerts } from "../../../src/components/HomePriorityAlerts";
+import { GiveawayHomeCard } from "../../../src/components/giveaway/GiveawayHomeCard";
 import { AppText } from "../../../src/components/AppText";
 import { touchWeeklyRegistrationOpenIfDue } from "../../../src/lib/touchWeeklyRegistrationOpen";
 import { isSessionInActiveSeries } from "../../../src/lib/sessionSeries";
@@ -196,6 +197,7 @@ function CoachSessionsScreenContent() {
             </AppText>
           </View>
         ) : null}
+        <GiveawayHomeCard audience="everyone" style={{ paddingHorizontal: theme.spacing.md, paddingTop: theme.spacing.sm }} />
         {showPriorityAlerts ? (
           <View style={{ paddingHorizontal: theme.spacing.md, paddingTop: theme.spacing.sm }}>
             <HomePriorityAlerts

@@ -1,7 +1,7 @@
 /**
- * Create or edit a giveaway: details, time, participants and every presentation text, with a live preview of each
- * presentation screen and a full rehearsal of the unsaved draft. After the draw only the presentation language and
- * text can change (the result, entries, prize and time are locked server-side).
+ * Create or edit a giveaway: details, time, participants and the presentation text, then a preview at the bottom that
+ * renders each screen exactly as set (real time, participants and text) and a full rehearsal of the unsaved draft.
+ * After the draw only the presentation language and text can change (the result, entries, prize and time are locked server-side).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -22,13 +22,14 @@ import { LoadingState } from "../components/LoadingState";
 import { EmptyState } from "../components/EmptyState";
 import { ParticipantsEditor } from "../components/giveaway/ParticipantsEditor";
 import { ContentEditor } from "../components/giveaway/ContentEditor";
-import { GiveawayStagePreview, type PreviewScreen } from "../components/giveaway/GiveawayStagePreview";
+import { GiveawayStagePreview, PREVIEW_SCREENS, type PreviewScreen } from "../components/giveaway/GiveawayStagePreview";
 import { GiveawayPresentation } from "../components/giveaway/GiveawayPresentation";
+import { GiveawayCountdownScreen } from "../components/giveaway/GiveawayCountdownScreen";
 import { normalizeContentForSave, validateContent, type ContentStage, type GiveawayContent, type GiveawayLanguage } from "../lib/giveaways/content";
 import { toEditable, toSavePayload, validateEntries, type EditableEntry } from "../lib/giveaways/participants";
 import { defaultScheduleWallTime, isoToStudioWallTime, studioWallTimeToIso } from "../lib/giveaways/schedule";
 import { demoEntries, rehearsalPick } from "../lib/giveaways/demo";
-import { fetchServerOffsetMs, getGiveaway, GiveawayError, saveGiveaway, updateGiveawayContent, type GiveawayRow } from "../lib/giveaways/api";
+import { fetchServerOffsetMs, getGiveaway, GiveawayError, saveGiveaway, updateGiveawayContent, type GiveawayRow, type HomeAudience, type NotifyAudience } from "../lib/giveaways/api";
 
 type Props = { giveawayId: string | null };
 
@@ -41,6 +42,8 @@ type Draft = {
   time: string;
   entries: EditableEntry[];
   content: GiveawayContent;
+  homeAudience: HomeAudience;
+  notifyAudience: NotifyAudience;
 };
 
 function snapshot(d: Draft) {
@@ -54,20 +57,20 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
   const navigation = useNavigation();
   const { promptDiscardChanges, discardDialog } = useDiscardChangesPrompt(isRTL);
   const { width } = useWindowDimensions();
-  const twoColumns = width >= 980;
 
   const [loading, setLoading] = useState(giveawayId != null);
   const [missing, setMissing] = useState(false);
   const [row, setRow] = useState<GiveawayRow | null>(null);
   const [draft, setDraft] = useState<Draft>(() => {
     const d = defaultScheduleWallTime(Date.now());
-    return { title: "", prize: "", language: uiLanguage === "he" ? "he" : "en", when: "scheduled", date: d.date, time: d.time, entries: [], content: {} };
+    return { title: "", prize: "", language: uiLanguage === "he" ? "he" : "en", when: "scheduled", date: d.date, time: d.time, entries: [], content: {}, homeAudience: "none", notifyAudience: "managers" };
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showIssues, setShowIssues] = useState(false);
-  const [screen, setScreen] = useState<PreviewScreen>("intro");
+  const [screen, setScreen] = useState<PreviewScreen | null>(null);
   const [rehearsing, setRehearsing] = useState(false);
+  const [countdownOpen, setCountdownOpen] = useState(false);
   const [serverOffset, setServerOffset] = useState(0);
   const initial = useRef<string>(snapshot(draft));
   const allowLeave = useRef(false);
@@ -99,6 +102,8 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
           time: wall.time,
           entries: toEditable(d.participants.map((p) => ({ name: p.display_name, tag: p.tag }))),
           content: g.content ?? {},
+          homeAudience: g.home_audience ?? "none",
+          notifyAudience: g.notify_audience ?? "managers",
         };
         setRow(g);
         setDraft(next);
@@ -163,6 +168,8 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
           content: c,
           scheduledAt: scheduledIso,
           participants: toSavePayload(draft.entries),
+          homeAudience: draft.homeAudience,
+          notifyAudience: draft.notifyAudience,
         });
         id = res.id;
       }
@@ -177,9 +184,18 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
     }
   }, [issues, draft, giveawayId, locked, row, scheduledIso, showToast, t]);
 
-  const onFocusStage = (stage: ContentStage) => setScreen(stage);
-  const previewEntries = draft.entries.length >= 2 ? draft.entries.map((e) => ({ name: e.name || "—", tag: e.tag || null })) : demoEntries(draft.language);
-  const previewWidth = twoColumns ? 300 : Math.min(300, width - 64);
+  // The preview offers only the screens this giveaway will have: no countdown without a scheduled time.
+  const scheduledAtMs = scheduledIso ? Date.parse(scheduledIso) : null;
+  const previewScreens = useMemo(() => PREVIEW_SCREENS.filter((s) => s !== "countdown" || scheduledAtMs != null), [scheduledAtMs]);
+  const shownScreen = screen && previewScreens.includes(screen) ? screen : scheduledAtMs != null ? "countdown" : "intro";
+  const onFocusStage = (stage: ContentStage) => setScreen(stage === "intro" && scheduledAtMs != null ? "countdown" : stage);
+  const previewEntries = useMemo(
+    () => (draft.entries.length >= 2 ? draft.entries.map((e) => ({ name: e.name.trim() || "—", tag: e.tag?.trim() || null })) : demoEntries(draft.language)),
+    [draft.entries, draft.language]
+  );
+  const previewWidth = Math.min(360, width - 64);
+  const shownTitle = draft.title.trim() || t("giveaways.form.titlePlaceholder");
+  const shownPrize = draft.prize.trim() || t("giveaways.form.prizePlaceholder");
 
   if (loading) return <LoadingState label={t("common.loading")} />;
   if (missing) return <EmptyState tone="notFound" title={t("giveaways.detail.notFound")} isRTL={isRTL} />;
@@ -190,19 +206,30 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
       <AppText variant="caption" muted isRTL={isRTL}>{t("giveaways.form.previewHint")}</AppText>
       <GiveawayStagePreview
         language={draft.language}
-        title={draft.title.trim() || t("giveaways.form.titlePlaceholder")}
-        prize={draft.prize.trim() || t("giveaways.form.prizePlaceholder")}
+        title={shownTitle}
+        prize={shownPrize}
         content={draft.content}
         entries={previewEntries}
         winnerIndex={Math.min(3, previewEntries.length - 1)}
-        scheduledAtMs={scheduledIso ? Date.parse(scheduledIso) : null}
-        screen={screen}
+        scheduledAtMs={scheduledAtMs}
+        serverOffsetMs={serverOffset}
+        screens={previewScreens}
+        screen={shownScreen}
         onScreenChange={setScreen}
         width={previewWidth}
         screenLabel={(s) => t(`giveaways.stageName.${s}`)}
         notificationHint={t("giveaways.notificationPreview")}
       />
-      <PrimaryButton label={t("giveaways.form.rehearse")} onPress={() => setRehearsing(true)} variant="ghost" />
+      <View style={[styles.previewActions, isRTL && styles.rowRtl]}>
+        <View style={styles.previewAction}>
+          <PrimaryButton label={t("giveaways.form.rehearse")} onPress={() => setRehearsing(true)} variant="ghost" />
+        </View>
+        {scheduledAtMs != null ? (
+          <View style={styles.previewAction}>
+            <PrimaryButton label={t("giveaways.detail.countdownScreen")} onPress={() => setCountdownOpen(true)} variant="ghost" />
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 
@@ -266,6 +293,27 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
             </View>
           ) : null}
           {inPast ? <AppText variant="helper" color={theme.colors.warning} isRTL={isRTL}>{t("giveaways.form.inPast")}</AppText> : null}
+          {draft.when === "scheduled" ? (
+            <>
+              <AppText variant="label" muted isRTL={isRTL}>{t("giveaways.form.homeAudience")}</AppText>
+              <SegmentedChoice
+                options={[{ value: "none", label: t("giveaways.audience.none") }, { value: "everyone", label: t("giveaways.audience.everyone") }]}
+                value={draft.homeAudience}
+                onChange={(v) => set("homeAudience", v as HomeAudience)}
+                isRTL={isRTL}
+                accessibilityLabel={t("giveaways.form.homeAudience")}
+              />
+              <AppText variant="label" muted isRTL={isRTL}>{t("giveaways.form.notifyAudience")}</AppText>
+              <SegmentedChoice
+                options={[{ value: "managers", label: t("giveaways.audience.managers") }, { value: "everyone", label: t("giveaways.audience.everyone") }]}
+                value={draft.notifyAudience}
+                onChange={(v) => set("notifyAudience", v as NotifyAudience)}
+                isRTL={isRTL}
+                accessibilityLabel={t("giveaways.form.notifyAudience")}
+              />
+              <AppText variant="helper" soft isRTL={isRTL}>{t("giveaways.form.audienceHint")}</AppText>
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -273,19 +321,19 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
         <ParticipantsEditor entries={draft.entries} onChange={(v) => set("entries", v)} disabled={locked} />
       </View>
 
-      {!twoColumns ? preview : null}
-
       <View style={styles.section}>
         <ContentEditor
           content={draft.content}
           onChange={(v) => set("content", v)}
           language={draft.language}
-          title={draft.title.trim() || t("giveaways.form.titlePlaceholder")}
-          prize={draft.prize.trim() || t("giveaways.form.prizePlaceholder")}
+          title={shownTitle}
+          prize={shownPrize}
           count={draft.entries.length}
           onFocusStage={onFocusStage}
         />
       </View>
+
+      {preview}
 
       {showIssues && issues.length ? (
         <View style={styles.issues} accessibilityRole="alert">
@@ -302,30 +350,33 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
   return (
     <>
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, content]} keyboardShouldPersistTaps="handled">
-        {twoColumns ? (
-          <View style={[styles.columns, isRTL && styles.rowRtl]}>
-            <View style={{ flex: 1, minWidth: 0 }}>{form}</View>
-            <View style={styles.side}>{preview}</View>
-          </View>
-        ) : (
-          form
-        )}
+        {form}
       </ScrollView>
       {discardDialog}
       <GiveawayPresentation
         visible={rehearsing}
         mode="rehearsal"
         language={draft.language}
-        title={draft.title.trim() || t("giveaways.form.titlePlaceholder")}
-        prize={draft.prize.trim() || t("giveaways.form.prizePlaceholder")}
+        title={shownTitle}
+        prize={shownPrize}
         content={normalizeContentForSave(draft.content)}
-        entries={demoEntries(draft.language)}
+        entries={previewEntries}
         resolveDraw={async () => {
-          const entries = demoEntries(draft.language);
-          const pick = rehearsalPick(entries.length);
-          return { entries, winnerIndex: pick.winnerIndex, seed: pick.seed };
+          const pick = rehearsalPick(previewEntries.length);
+          return { entries: previewEntries, winnerIndex: pick.winnerIndex, seed: pick.seed };
         }}
         onClose={() => setRehearsing(false)}
+      />
+      <GiveawayCountdownScreen
+        visible={countdownOpen}
+        language={draft.language}
+        title={shownTitle}
+        prize={shownPrize}
+        content={normalizeContentForSave(draft.content)}
+        participantCount={previewEntries.length}
+        scheduledAtMs={scheduledAtMs}
+        serverOffsetMs={serverOffset}
+        onClose={() => setCountdownOpen(false)}
       />
     </>
   );
@@ -334,14 +385,14 @@ export default function GiveawayEditorScreen({ giveawayId }: Props) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.colors.backgroundAlt },
   content: { padding: theme.spacing.md, paddingBottom: theme.spacing.xl * 2 },
-  columns: { flexDirection: "row", gap: theme.spacing.lg, alignItems: "flex-start" },
   rowRtl: { flexDirection: "row-reverse" },
-  side: { width: 340, position: "sticky" as never, top: theme.spacing.md },
   form: { gap: theme.spacing.lg },
   section: { gap: theme.spacing.sm },
   note: { padding: theme.spacing.sm, borderRadius: theme.radius.md, backgroundColor: theme.colors.infoBg, borderWidth: 1, borderColor: theme.colors.infoBorder },
   dateRow: { flexDirection: "row", gap: theme.spacing.sm, flexWrap: "wrap" },
   dateCol: { flex: 1, minWidth: 150 },
   previewCard: { gap: theme.spacing.sm, padding: theme.spacing.md, borderRadius: theme.radius.lg, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.borderMuted, alignItems: "stretch" },
+  previewActions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm },
+  previewAction: { flexGrow: 1, flexBasis: 200 },
   issues: { gap: 4, padding: theme.spacing.sm, borderRadius: theme.radius.md, backgroundColor: theme.colors.errorBg, borderWidth: 1, borderColor: theme.colors.errorBorder },
 });

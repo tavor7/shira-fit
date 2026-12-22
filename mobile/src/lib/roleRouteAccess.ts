@@ -25,6 +25,8 @@ export function isSharedAppPath(pathname: string): boolean {
     p === "/profile" ||
     p.startsWith("/profile/") ||
     p.startsWith("/settings/") ||
+    // Read-only giveaway countdown a manager showed to everyone (data comes from giveaway_home_countdowns).
+    /^\/giveaway\/[0-9a-f-]{36}$/i.test(p) ||
     isPendingPathname(p) ||
     isDisabledPathname(p) ||
     isChangePasswordPathname(p) ||

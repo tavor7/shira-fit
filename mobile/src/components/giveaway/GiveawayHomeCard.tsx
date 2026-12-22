@@ -1,6 +1,9 @@
 /**
- * Manager home: a countdown card for the next scheduled giveaway once it is within a day, switching to "It's time"
- * at the scheduled moment (server clock). Shows nothing when no giveaway is that close.
+ * Home countdown card, switching to "It's time" at the scheduled moment (server clock).
+ *   - manager: the next scheduled giveaway once it is within a day; opens the giveaway.
+ *   - everyone (athlete and coach homes): giveaways a manager chose to show on every home screen, until drawn or
+ *     cancelled; opens the read-only full-screen countdown.
+ * Shows nothing when there is no such giveaway.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
@@ -11,14 +14,15 @@ import { AppText } from "../AppText";
 import { AppIcon } from "../AppIcon";
 import { gradient } from "./stageKit";
 import { countdownParts } from "../../lib/giveaways/schedule";
-import { fetchServerOffsetMs, listScheduledGiveaways } from "../../lib/giveaways/api";
+import { fetchServerOffsetMs, listHomeCountdowns, listScheduledGiveaways } from "../../lib/giveaways/api";
 import { formatDateTimeForDisplay } from "../../lib/dateFormat";
 
 const SHOW_WITHIN_MS = 24 * 60 * 60 * 1000;
 
-type Scheduled = { id: string; title: string; status: string; scheduled_at: string | null };
+type Scheduled = { id: string; title: string; scheduled_at: string | null };
 
-export function GiveawayHomeCard({ style }: { style?: StyleProp<ViewStyle> }) {
+export function GiveawayHomeCard({ style, audience = "manager" }: { style?: StyleProp<ViewStyle>; audience?: "manager" | "everyone" }) {
+  const forManager = audience === "manager";
   const { t, isRTL, language } = useI18n();
   const [items, setItems] = useState<Scheduled[]>([]);
   const [offset, setOffset] = useState(0);
@@ -26,13 +30,13 @@ export function GiveawayHomeCard({ style }: { style?: StyleProp<ViewStyle> }) {
 
   const load = useCallback(async () => {
     try {
-      const [list, o] = await Promise.all([listScheduledGiveaways(), fetchServerOffsetMs()]);
+      const [list, o] = await Promise.all([forManager ? listScheduledGiveaways() : listHomeCountdowns(), fetchServerOffsetMs()]);
       setItems(list);
       setOffset(o);
     } catch {
       // The card is optional; the giveaways screen shows load errors.
     }
-  }, []);
+  }, [forManager]);
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -41,7 +45,7 @@ export function GiveawayHomeCard({ style }: { style?: StyleProp<ViewStyle> }) {
 
   const serverNow = now + offset;
   const next = items
-    .filter((g) => g.scheduled_at && Date.parse(g.scheduled_at) - serverNow < SHOW_WITHIN_MS && serverNow - Date.parse(g.scheduled_at) < 6 * 3600 * 1000)
+    .filter((g) => g.scheduled_at && (!forManager || Date.parse(g.scheduled_at) - serverNow < SHOW_WITHIN_MS) && serverNow - Date.parse(g.scheduled_at) < 6 * 3600 * 1000)
     .sort((a, b) => Date.parse(a.scheduled_at!) - Date.parse(b.scheduled_at!))[0];
 
   useEffect(() => {
@@ -62,7 +66,7 @@ export function GiveawayHomeCard({ style }: { style?: StyleProp<ViewStyle> }) {
   return (
     <View style={style}>
     <Pressable
-      onPress={() => router.push(`/(app)/manager/giveaways/${next.id}` as never)}
+      onPress={() => router.push((forManager ? `/(app)/manager/giveaways/${next.id}` : `/(app)/giveaway/${next.id}`) as never)}
       style={({ pressed }) => [styles.card, due && styles.cardDue, pressed && { opacity: 0.92 }]}
       accessibilityRole="button"
       accessibilityLabel={`${t("giveaways.home.cardTitle")}: ${next.title}`}
@@ -87,7 +91,7 @@ export function GiveawayHomeCard({ style }: { style?: StyleProp<ViewStyle> }) {
         </View>
       )}
       <View style={styles.cta}>
-        <AppText variant="buttonCompact" color={theme.colors.ctaText}>{t("giveaways.home.open")}</AppText>
+        <AppText variant="buttonCompact" color={theme.colors.ctaText}>{t(forManager ? "giveaways.home.open" : "giveaways.home.watch")}</AppText>
       </View>
     </Pressable>
     </View>
