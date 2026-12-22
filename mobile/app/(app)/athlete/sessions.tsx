@@ -19,6 +19,7 @@ import { syncPushRegistrationIfStale } from "../../../src/lib/pushSyncSchedule";
 import { touchWeeklyRegistrationOpenIfDue } from "../../../src/lib/touchWeeklyRegistrationOpen";
 import { fetchAthleteHomeAlertItems, type HomePriorityAlertItem } from "../../../src/lib/homePriorityAlerts";
 import { HomePriorityAlerts } from "../../../src/components/HomePriorityAlerts";
+import { GiveawayHomeCard } from "../../../src/components/giveaway/GiveawayHomeCard";
 import { useAuth } from "../../../src/context/AuthContext";
 import { appendNetworkHint } from "../../../src/lib/networkErrors";
 import { fetchStudioCalendarNotesForRange, type StudioCalendarNote } from "../../../src/lib/studioCalendarNotes";
@@ -323,6 +324,7 @@ function AthleteSessionsScreenContent() {
           />
         }
       >
+        <GiveawayHomeCard audience="everyone" style={styles.alertsTop} />
         {showPriorityAlerts ? (
           <View style={styles.alertsTop}>
             <HomePriorityAlerts

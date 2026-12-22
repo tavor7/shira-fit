@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { theme } from "../../theme";
-import { resolveAllContent, type ContentStage, type GiveawayContent, type GiveawayLanguage } from "../../lib/giveaways/content";
+import { resolveAllContent, type GiveawayContent, type GiveawayLanguage } from "../../lib/giveaways/content";
 import { buildReelSequence, REDUCED_TARGET_ROW, type ReelEntry } from "../../lib/giveaways/reel";
 import { GiveawayStage } from "./GiveawayStage";
 import { stageLabelsFor } from "./GiveawayPresentation";
@@ -16,11 +16,6 @@ import { Chevron } from "./stageKit";
 export type PreviewScreen = "notification" | "countdown" | "standby" | "intro" | "countdown321" | "draw" | "reveal";
 
 export const PREVIEW_SCREENS: readonly PreviewScreen[] = ["notification", "countdown", "standby", "intro", "countdown321", "draw", "reveal"];
-
-/** Which preview screen shows a content field's stage. */
-export function previewScreenFor(stage: ContentStage): PreviewScreen {
-  return stage;
-}
 
 const PHASE: Record<Exclude<PreviewScreen, "notification">, StagePhase> = {
   countdown: "countdownScreen",
@@ -40,6 +35,9 @@ type Props = {
   /** Sample winner for the draw and reveal screens. */
   winnerIndex?: number;
   scheduledAtMs: number | null;
+  serverOffsetMs?: number;
+  /** The screens to offer, in order (default: all). */
+  screens?: readonly PreviewScreen[];
   screen: PreviewScreen;
   onScreenChange: (s: PreviewScreen) => void;
   width: number;
@@ -48,7 +46,7 @@ type Props = {
   rehearsal?: boolean;
 };
 
-export function GiveawayStagePreview({ language, title, prize, content, entries, winnerIndex = 0, scheduledAtMs, screen, onScreenChange, width, screenLabel, notificationHint, rehearsal }: Props) {
+export function GiveawayStagePreview({ language, title, prize, content, entries, winnerIndex = 0, scheduledAtMs, serverOffsetMs = 0, screens = PREVIEW_SCREENS, screen, onScreenChange, width, screenLabel, notificationHint, rehearsal }: Props) {
   const height = Math.round((width * 16) / 9);
   const safeEntries = entries.length >= 2 ? entries : [{ name: title || "—", tag: null }, { name: prize || "—", tag: null }];
   const w = Math.min(Math.max(0, winnerIndex), safeEntries.length - 1);
@@ -60,7 +58,7 @@ export function GiveawayStagePreview({ language, title, prize, content, entries,
   return (
     <View style={styles.wrap}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
-        {PREVIEW_SCREENS.map((s) => {
+        {screens.map((s) => {
           const on = s === screen;
           return (
             <Pressable
@@ -104,6 +102,7 @@ export function GiveawayStagePreview({ language, title, prize, content, entries,
               drawStartAt={null}
               revealAt={screen === "reveal" ? 1 : null}
               scheduledAtMs={scheduledAtMs ?? Date.now() + 2 * 3600 * 1000 + 14 * 60 * 1000}
+              serverOffsetMs={serverOffsetMs}
               reduced={false}
               still
               rehearsal={rehearsal}

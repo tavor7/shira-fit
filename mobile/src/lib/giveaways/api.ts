@@ -8,6 +8,8 @@ import { serverOffsetFrom } from "./schedule";
 import { GiveawayError, type GiveawayErrorCode } from "./errors";
 
 export type GiveawayStatus = "scheduled" | "completed" | "cancelled";
+export type HomeAudience = "none" | "everyone";
+export type NotifyAudience = "managers" | "everyone";
 
 export type GiveawayRow = {
   id: string;
@@ -17,6 +19,8 @@ export type GiveawayRow = {
   content: GiveawayContent;
   scheduled_at: string | null;
   status: GiveawayStatus;
+  home_audience: HomeAudience;
+  notify_audience: NotifyAudience;
   version: number;
   created_by: string | null;
   created_at: string;
@@ -59,7 +63,7 @@ export type GiveawayDetail = {
 export { GiveawayError, type GiveawayErrorCode } from "./errors";
 
 const GIVEAWAY_COLUMNS =
-  "id,title,prize,language,content,scheduled_at,status,version,created_by,created_at,updated_at,completed_by,completed_at,cancelled_at";
+  "id,title,prize,language,content,scheduled_at,status,home_audience,notify_audience,version,created_by,created_at,updated_at,completed_by,completed_at,cancelled_at";
 
 type RpcResult = { ok: boolean; error?: string; [k: string]: unknown };
 
@@ -138,6 +142,8 @@ export type SaveGiveawayInput = {
   content: GiveawayContent;
   scheduledAt: string | null;
   participants: { name: string; tag: string | null }[];
+  homeAudience: HomeAudience;
+  notifyAudience: NotifyAudience;
 };
 
 export async function saveGiveaway(input: SaveGiveawayInput): Promise<{ id: string; version: number }> {
@@ -150,6 +156,8 @@ export async function saveGiveaway(input: SaveGiveawayInput): Promise<{ id: stri
     p_content: input.content,
     p_scheduled_at: input.scheduledAt,
     p_participants: input.participants,
+    p_home_audience: input.homeAudience,
+    p_notify_audience: input.notifyAudience,
   });
   return { id: String(r.id), version: Number(r.version) };
 }
@@ -175,4 +183,20 @@ export async function deleteGiveaway(id: string) {
 export async function conductDraw(id: string): Promise<{ draw: DrawResult; alreadyDrawn: boolean }> {
   const r = await rpc("conduct_giveaway_draw", { p_giveaway_id: id });
   return { draw: r.draw as DrawResult, alreadyDrawn: r.already_drawn === true };
+}
+
+/** A giveaway a manager chose to show on every home screen: only what its countdown needs. */
+export type HomeCountdown = {
+  id: string;
+  title: string;
+  prize: string;
+  language: GiveawayLanguage;
+  scheduled_at: string;
+  content: GiveawayContent;
+};
+
+/** Any approved user. Scheduled giveaways with home_audience = everyone (see giveaway_home_countdowns). */
+export async function listHomeCountdowns(): Promise<HomeCountdown[]> {
+  const r = await rpc("giveaway_home_countdowns", {});
+  return (r.giveaways as HomeCountdown[] | undefined) ?? [];
 }

@@ -20,6 +20,7 @@ import {
 import { isAthleteAccountDisabled, isNotificationsOnboardingNeeded, isPasswordChangeRequired } from "../../src/lib/profileAccount";
 import { useI18n } from "../../src/context/I18nContext";
 import { GiveawayDueAnnouncer } from "../../src/components/giveaway/GiveawayDueAnnouncer";
+import { GiveawayPushOpener } from "../../src/components/giveaway/GiveawayPushOpener";
 import { BlockingGates } from "../../src/components/BlockingGates";
 import { NotificationActivationModal } from "../../src/components/NotificationActivationModal";
 import { ManagerDirectMessageModal } from "../../src/components/ManagerDirectMessageModal";
@@ -148,6 +149,7 @@ export default function AppLayout() {
       <NotificationActivationModal />
       <ManagerDirectMessageModal />
       {role === "manager" ? <GiveawayDueAnnouncer /> : null}
+      {role ? <GiveawayPushOpener /> : null}
       {/* Phase 5 / D: persistent staff navigation beside the screens on wide web; mirrors in Hebrew via <html dir>. */}
       <View style={styles.shell}>
       {staffRail ? <StaffSideRail /> : null}

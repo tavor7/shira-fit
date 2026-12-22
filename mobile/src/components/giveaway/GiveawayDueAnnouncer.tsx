@@ -1,14 +1,13 @@
 /**
- * Manager-wide "it's time" announcement, plus opening a giveaway from its push notification.
+ * Manager-wide "it's time" announcement (push taps are opened by GiveawayPushOpener, for every role).
  *
  * The due state comes from data, not from the push: scheduled times are loaded on launch, on resume and every few
  * minutes, and a timer flips the banner on exactly at the scheduled moment (server clock). So a manager who has the
  * app open, reopens it later, or never received the push still sees the announcement. Reaching zero never draws.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 import { router, usePathname } from "expo-router";
-import * as Notifications from "expo-notifications";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../../theme";
 import { useI18n } from "../../context/I18nContext";
@@ -24,13 +23,6 @@ const REFRESH_MS = 5 * 60 * 1000;
 const ANNOUNCE_WINDOW_MS = 6 * 60 * 60 * 1000;
 
 type Scheduled = { id: string; title: string; status: string; scheduled_at: string | null };
-
-/** Push payload of the "it's time" notification (see _giveaways_announce_due). */
-function giveawayHref(data: unknown): string | null {
-  const d = data as { kind?: string; giveaway_id?: string } | null;
-  if (d?.kind !== "giveaway_due" || !d.giveaway_id || !/^[0-9a-f-]{36}$/i.test(d.giveaway_id)) return null;
-  return `/(app)/manager/giveaways/${d.giveaway_id}`;
-}
 
 export function GiveawayDueAnnouncer() {
   const { t, isRTL } = useI18n();
@@ -66,28 +58,6 @@ export function GiveawayDueAnnouncer() {
     const id = setTimeout(() => setTick((n) => n + 1), ms + 250);
     return () => clearTimeout(id);
   }, [items, offset, tick]);
-
-  // Native: a tap on the giveaway push opens that giveaway (cold start included).
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    try {
-      const href = giveawayHref(Notifications.getLastNotificationResponse()?.notification.request.content.data);
-      if (href) {
-        // Handled once: the OS keeps the last response, which would otherwise reopen this giveaway on every launch.
-        Notifications.clearLastNotificationResponse();
-        router.push(href as never);
-      }
-    } catch {
-      // No launch response available on this platform/build.
-    }
-    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      const href = giveawayHref(r.notification.request.content.data);
-      if (!href) return;
-      Notifications.clearLastNotificationResponse();
-      router.push(href as never);
-    });
-    return () => sub.remove();
-  }, []);
 
   const serverNow = Date.now() + offset;
   const due = items.find(

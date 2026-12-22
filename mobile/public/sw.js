@@ -50,7 +50,7 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data || {};
   const sessionId = data.session_id;
   // Giveaway "it's time" pushes carry the giveaway's in-app path; only same-origin app paths are followed.
-  const appPath = data.kind === "giveaway_due" && typeof data.url === "string" && /^\/manager\/giveaways\/[0-9a-f-]{36}$/i.test(data.url) ? data.url : null;
+  const appPath = data.kind === "giveaway_due" && typeof data.url === "string" && /^\/(manager\/giveaways|giveaway)\/[0-9a-f-]{36}$/i.test(data.url) ? data.url : null;
   const targetUrl = appPath || (sessionId ? `/?session_id=${sessionId}` : "/");
 
   event.waitUntil(
