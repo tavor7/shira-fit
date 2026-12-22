@@ -6,7 +6,7 @@
  * 430px iPhone, the small editor preview and a desktop frame. Text never relies on measuring: fitFontSize() picks a
  * size from the length (all copy is length-capped), text wraps, and FitColumn scales a column down as a last resort.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextProps, type ViewStyle } from "react-native";
 
 export const STAGE = {
@@ -114,4 +114,35 @@ export function eyebrowTracking(text: string, u: number, rtl: boolean): number {
   if (rtl) return 0.25 * u;
   const len = [...text].length;
   return len <= 14 ? 1.3 * u : len <= 24 ? 0.7 * u : 0.3 * u;
+}
+
+const NO_SELECT_STYLE_ID = "giveaway-no-select";
+
+/**
+ * Web only, while a full-screen giveaway view is open: no text selection, no iOS long-press callout (Copy / Look Up /
+ * Save Image) and no context menu. On iPhone Safari a long press on the stage otherwise selects the logo, shows the
+ * callout and cancels the press, so press-and-hold could never start the draw. Restored when the view closes.
+ */
+export function useSuppressLongPressSelection(active = true) {
+  useEffect(() => {
+    if (!active || Platform.OS !== "web" || typeof document === "undefined") return;
+    let style = document.getElementById(NO_SELECT_STYLE_ID) as HTMLStyleElement | null;
+    const created = !style;
+    if (!style) {
+      style = document.createElement("style");
+      style.id = NO_SELECT_STYLE_ID;
+      style.textContent =
+        "body, body * { -webkit-touch-callout: none !important; -webkit-user-select: none !important; user-select: none !important; -webkit-tap-highlight-color: transparent !important; } body img { -webkit-user-drag: none !important; pointer-events: none !important; }";
+      document.head.appendChild(style);
+    }
+    const prevent = (e: Event) => e.preventDefault();
+    document.addEventListener("contextmenu", prevent, true);
+    document.addEventListener("selectstart", prevent, true);
+    window.getSelection?.()?.removeAllRanges();
+    return () => {
+      document.removeEventListener("contextmenu", prevent, true);
+      document.removeEventListener("selectstart", prevent, true);
+      if (created) style?.remove();
+    };
+  }, [active]);
 }

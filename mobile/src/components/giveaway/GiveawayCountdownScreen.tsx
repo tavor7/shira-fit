@@ -12,6 +12,7 @@ import { useReduceMotion } from "../../hooks/useReduceMotion";
 import { resolveAllContent, type GiveawayContent, type GiveawayLanguage } from "../../lib/giveaways/content";
 import { GiveawayStage } from "./GiveawayStage";
 import { stageLabelsFor, useStageSize } from "./GiveawayPresentation";
+import { useSuppressLongPressSelection } from "./stageKit";
 import { AppIcon } from "../AppIcon";
 
 type Props = {
@@ -41,6 +42,7 @@ function Body({ language, title, prize, content, participantCount, scheduledAtMs
   const reduced = useReduceMotion();
   const insets = useSafeAreaInsets();
   const { width, height } = useStageSize();
+  useSuppressLongPressSelection();
   const [chrome, setChrome] = useState(true);
   useEffect(() => {
     if (!chrome) return;

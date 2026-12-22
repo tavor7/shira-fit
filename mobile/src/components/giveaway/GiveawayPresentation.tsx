@@ -18,6 +18,7 @@ import { buildReelSequence, FULL_TARGET_ROW, REDUCED_TARGET_ROW, tickTimes, type
 import { initialPhase, showSteps, type ShowMode } from "../../lib/giveaways/show";
 import { giveawayHaptics } from "../../lib/giveaways/haptics";
 import { GiveawayStage, type StageLabels, type StageModel } from "./GiveawayStage";
+import { useSuppressLongPressSelection } from "./stageKit";
 import type { StagePhase } from "./StageFx.types";
 import { AppIcon } from "../AppIcon";
 import { GiveawayError } from "../../lib/giveaways/errors";
@@ -70,6 +71,7 @@ function PresentationBody({ mode, language, title, prize, content, entries, reso
   const reduced = useReduceMotion();
   const insets = useSafeAreaInsets();
   const { width, height, framed } = useStageSize();
+  useSuppressLongPressSelection();
 
   const [phase, setPhase] = useState<StagePhase>(initialPhase(mode));
   const [beat, setBeat] = useState(3);
