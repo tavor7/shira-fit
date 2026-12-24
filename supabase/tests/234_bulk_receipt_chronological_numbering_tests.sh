@@ -2,7 +2,7 @@
 # Bulk receipts are numbered by business payment date, earliest first, whatever order the rows are sent in and whenever
 # each payment was recorded. Covers 20261108100000_bulk_receipts_chronological_order.sql: late attendance entry, mixed
 # payment kinds, equal timestamps, input-order independence, a failing row leaving no gap, date-only account payments in
-# any session time zone, the non-blocking warning for payments older than issued receipts, and that issued documents are
+# any session time zone, payments older than issued receipts being refused (20261224100000), and that issued documents are
 # never changed. Fixtures are dated ~400 days ahead so no other suite's receipt is later. SCRATCH DATABASES ONLY.
 . "$(dirname "$0")/lib_subscription_harness.sh"
 SETTINGS=$(su -c "select digital_receipts_enabled || '|' || coalesce(business_id, '') from public.receipt_settings")
@@ -67,9 +67,8 @@ R=$(preview "$(arr "$P1" "$P2" "$P3" "$P4" "$P5")")
 expect "all five predate the latest issued receipt" "5" "$(jf "$R" predating_count)"
 expect "which is named" "$LATEST" "$(jf "$R" latest_issued_number)"
 R=$(issue "$(arr "$P5" "$P1" "$P4" "$P2" "$P3")")
-expect "they still get receipts (the warning does not block)" "5" "$(jf "$R" created_count)"
-expect "in business order among themselves" "ok" "$(in_order "$P1" "$P2" "$P3" "$P4" "$P5")"
-expect "numbered after the latest issued receipt" "1" "$(su -c "select (regexp_replace('$(num_of "$P1")', '\\D', '', 'g')::bigint = regexp_replace('$LATEST', '\\D', '', 'g')::bigint + 1)::int")"
+expect "none is issued (dated before an issued receipt)" "0" "$(jf "$R" created_count)"
+contains "with the date-order error" "receipt_date_out_of_order" "$R"
 expect "receipts issued before are untouched" "$ISSUED" "$(su -c "select string_agg(document_number || status || gross_amount, ',' order by document_number) from public.documents where document_number <= '$LATEST'")"
 
 echo "date-only account payments stay on their date in any session time zone"

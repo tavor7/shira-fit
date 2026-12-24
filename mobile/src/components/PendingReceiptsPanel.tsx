@@ -62,7 +62,7 @@ export function PendingReceiptsPanel({ enabled, header, onCreated, testingMode =
   const screenContent = useScreenContentStyle("standard");
   const { width: viewportWidth } = useWindowDimensions();
   const { showToast } = useToast();
-  const { showConfirm } = useAppAlert();
+  const { showOk } = useAppAlert();
   const { job: bulkJob, runJob: runBulkJob, cancelJob: cancelBulkJob } = useBulkJobs();
   const lang = ((language === "he" ? "he" : "en"));
   // Global by default: from the floor date (server-enforced regardless of what's picked below) through today.
@@ -167,8 +167,8 @@ export function PendingReceiptsPanel({ enabled, header, onCreated, testingMode =
   }
 
   /**
-   * Checks the selection first. Payments dated before an issued receipt are issued after the manager confirms; if the
-   * check itself fails, nothing is issued until it succeeds.
+   * Checks the selection first. If any payment is dated before an issued receipt, or the check itself fails, nothing
+   * is issued.
    */
   async function confirmCreateSelected() {
     if (selectedCount === 0 || bulkJob || createFetchingRef.current) return;
@@ -183,23 +183,16 @@ export function PendingReceiptsPanel({ enabled, header, onCreated, testingMode =
       }
     );
     createFetchingRef.current = false;
-    const step = bulkIssueStep(t("ui.pendingReceipts.predatingWarningMessage"), check);
+    const step = bulkIssueStep(t("ui.pendingReceipts.predatingBlockMessage"), check);
     if (step.kind === "blocked") {
       showToast({ message: t("ui.pendingReceipts.preIssueCheckFailed"), detail, variant: "error" });
       return;
     }
-    if (step.kind === "issue") {
-      await createSelected(rowIds);
+    if (step.kind === "outOfOrder") {
+      showOk(t("ui.pendingReceipts.predatingBlockTitle"), step.message);
       return;
     }
-    showConfirm({
-      title: t("ui.pendingReceipts.predatingWarningTitle"),
-      message: step.message,
-      cancelLabel: t("common.cancel"),
-      confirmLabel: t("ui.pendingReceipts.issueAnyway"),
-      confirmVariant: "primary",
-      onConfirm: () => void createSelected(rowIds),
-    });
+    await createSelected(rowIds);
   }
 
   /** The server numbers the batch by business payment date, so the order of rowIds does not matter. */

@@ -266,6 +266,9 @@ export const OPERATION_RULES: Readonly<Record<string, Readonly<Record<string, Ru
     session_not_found: [B, "Looks a row up by an id the UI took from a list it displayed earlier; absence means the row was deleted/changed in the meantime (stale reference), an expected state."],
     subscription_limit_exceeded: B,
   },
+  _guard_receipt_date_order: {
+    receipt_date_out_of_order: [B, "Raised by the insert trigger on documents when a signed-in caller issues a receipt dated before a day that already has one, so numbers follow dates (20261224100000)."],
+  },
   _guard_receipted_session_payment: {
     payment_locked_receipt_issued: [B, "Raised by the row trigger when ANY caller, including a manager (the manager exemption was removed 2026-10-20 -- owner policy: no one may modify/delete a receipted payment while the receipt is active), tries to change a receipt-relevant field of (or delete) a session_registrations/session_manual_participants row that already has an active issued receipt. A business-state refusal, not role-dependent, matching _guard_receipted_account_payment's account_payment_locked_receipt_issued."],
     session_payment_has_receipt_history: [B, "Raised on DELETE only when ANY document (including a cancelled one) has ever referenced this row -- narrowly extends history protection to deletion once a receipt has ever existed, even after cancellation (owner rule 2026-10-22); ordinary attendance/payment UPDATEs are unaffected."],
