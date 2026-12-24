@@ -103,10 +103,10 @@ export async function listGiveaways(): Promise<GiveawayListItem[]> {
 }
 
 /** Scheduled giveaways only: what the due banner and the home countdown card need. */
-export async function listScheduledGiveaways(): Promise<Pick<GiveawayRow, "id" | "title" | "status" | "scheduled_at">[]> {
-  const { data, error } = await supabase.from("giveaways").select("id,title,status,scheduled_at").eq("status", "scheduled").not("scheduled_at", "is", null);
+export async function listScheduledGiveaways(): Promise<Pick<GiveawayRow, "id" | "title" | "status" | "scheduled_at" | "home_audience">[]> {
+  const { data, error } = await supabase.from("giveaways").select("id,title,status,scheduled_at,home_audience").eq("status", "scheduled").not("scheduled_at", "is", null);
   if (error) throw new GiveawayError("network");
-  return (data ?? []) as Pick<GiveawayRow, "id" | "title" | "status" | "scheduled_at">[];
+  return (data ?? []) as Pick<GiveawayRow, "id" | "title" | "status" | "scheduled_at" | "home_audience">[];
 }
 
 export async function getGiveaway(id: string): Promise<GiveawayDetail | null> {
