@@ -120,7 +120,8 @@ export function CreateDocumentModal({ visible, onClose, prefill, onCreated }: Pr
       await onCreated();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("common.error"));
+      const message = e instanceof Error ? e.message : t("common.error");
+      setError(message.includes("receipt_date_out_of_order") ? t("ui.documentsInvoices.dateOutOfOrder") : message);
     } finally {
       setBusy(false);
     }
