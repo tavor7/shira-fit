@@ -62,7 +62,7 @@ export function PendingReceiptsPanel({ enabled, header, onCreated, testingMode =
   const screenContent = useScreenContentStyle("standard");
   const { width: viewportWidth } = useWindowDimensions();
   const { showToast } = useToast();
-  const { showConfirm, showOk } = useAppAlert();
+  const { showOk } = useAppAlert();
   const { job: bulkJob, runJob: runBulkJob, cancelJob: cancelBulkJob } = useBulkJobs();
   const lang = ((language === "he" ? "he" : "en"));
   // Global by default: from the floor date (server-enforced regardless of what's picked below) through today.
