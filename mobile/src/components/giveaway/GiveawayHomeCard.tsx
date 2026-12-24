@@ -1,6 +1,7 @@
 /**
  * Home countdown card, switching to "It's time" at the scheduled moment (server clock).
- *   - manager: the next scheduled giveaway once it is within a day; opens the giveaway.
+ *   - manager: the next scheduled giveaway once it is within a day, or at any time if it is shown on every home
+ *     screen; opens the giveaway.
  *   - everyone (athlete and coach homes): giveaways a manager chose to show on every home screen, until drawn or
  *     cancelled; opens the read-only full-screen countdown.
  * Shows nothing when there is no such giveaway.
@@ -19,7 +20,7 @@ import { formatDateTimeForDisplay } from "../../lib/dateFormat";
 
 const SHOW_WITHIN_MS = 24 * 60 * 60 * 1000;
 
-type Scheduled = { id: string; title: string; scheduled_at: string | null };
+type Scheduled = { id: string; title: string; scheduled_at: string | null; home_audience?: "none" | "everyone" };
 
 export function GiveawayHomeCard({ style, audience = "manager" }: { style?: StyleProp<ViewStyle>; audience?: "manager" | "everyone" }) {
   const forManager = audience === "manager";
@@ -45,7 +46,7 @@ export function GiveawayHomeCard({ style, audience = "manager" }: { style?: Styl
 
   const serverNow = now + offset;
   const next = items
-    .filter((g) => g.scheduled_at && (!forManager || Date.parse(g.scheduled_at) - serverNow < SHOW_WITHIN_MS) && serverNow - Date.parse(g.scheduled_at) < 6 * 3600 * 1000)
+    .filter((g) => g.scheduled_at && (!forManager || g.home_audience === "everyone" || Date.parse(g.scheduled_at) - serverNow < SHOW_WITHIN_MS) && serverNow - Date.parse(g.scheduled_at) < 6 * 3600 * 1000)
     .sort((a, b) => Date.parse(a.scheduled_at!) - Date.parse(b.scheduled_at!))[0];
 
   useEffect(() => {
