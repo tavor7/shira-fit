@@ -130,8 +130,10 @@ export type ContentIssue = { key: ContentFieldKey; reason: "too_long" | "blank" 
 export function validateContent(content: GiveawayContent): ContentIssue[] {
   const issues: ContentIssue[] = [];
   for (const f of CONTENT_FIELDS) {
-    const t = content[f.key]?.text;
-    if (typeof t !== "string") continue;
+    const e = content[f.key];
+    const t = e?.text;
+    // An erased field means "use the default", and a hidden one has no input to fix: neither is saved as invalid.
+    if (typeof t !== "string" || t === "" || (f.hideable && e?.hidden)) continue;
     const len = [...t.trim()].length;
     if (len === 0) issues.push({ key: f.key, reason: "blank" });
     else if (len > f.maxLength) issues.push({ key: f.key, reason: "too_long" });
@@ -145,8 +147,9 @@ export function normalizeContentForSave(content: GiveawayContent): GiveawayConte
   for (const f of CONTENT_FIELDS) {
     const e = content[f.key];
     if (!e) continue;
-    const text = typeof e.text === "string" && e.text.trim() ? e.text.trim() : null;
     const hidden = f.hideable && e.hidden === true;
+    let text = typeof e.text === "string" && e.text.trim() ? e.text.trim() : null;
+    if (hidden && text !== null && charCount(text) > f.maxLength) text = null;
     if (text === null && !hidden) continue;
     out[f.key] = hidden ? { text, hidden: true } : { text };
   }
