@@ -170,7 +170,7 @@ export const giveawaysEn: Record<string, string> = {
   "giveaways.issue.duplicate": "Two entries have the same name and tag. Change a tag or remove one.",
   "giveaways.issue.title": "Add a title (up to 60 characters).",
   "giveaways.issue.prize": "Add the prize (up to 80 characters).",
-  "giveaways.issue.content": "Fix the presentation text marked below.",
+  "giveaways.issue.content": "Fix the presentation text marked above.",
 
   "giveaways.error.forbidden": "Only managers can manage giveaways.",
   "giveaways.error.not_authenticated": "Sign in again to continue.",
@@ -379,7 +379,7 @@ export const giveawaysHe: Record<string, string> = {
   "giveaways.issue.duplicate": "לשתי רשומות יש אותו שם ואותה תגית. צריך לשנות תגית או להסיר אחת מהן.",
   "giveaways.issue.title": "צריך שם להגרלה (עד 60 תווים).",
   "giveaways.issue.prize": "צריך לכתוב את הפרס (עד 80 תווים).",
-  "giveaways.issue.content": "צריך לתקן את הטקסטים המסומנים למטה.",
+  "giveaways.issue.content": "צריך לתקן את הטקסטים המסומנים למעלה.",
 
   "giveaways.error.forbidden": "רק מנהלים יכולים לנהל הגרלות.",
   "giveaways.error.not_authenticated": "צריך להתחבר מחדש כדי להמשיך.",

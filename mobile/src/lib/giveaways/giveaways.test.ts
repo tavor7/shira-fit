@@ -93,6 +93,13 @@ describe("content", () => {
     expect(validateContent({ closing_message: { text: "  " } })).toEqual([{ key: "closing_message", reason: "blank" }]);
   });
 
+  it("does not block saving on an erased or hidden field", () => {
+    expect(validateContent({ closing_message: { text: "" } })).toEqual([]);
+    const hidden = { winner_headline: { text: "x".repeat(41), hidden: true } };
+    expect(validateContent(hidden)).toEqual([]);
+    expect(normalizeContentForSave(hidden)).toEqual({ winner_headline: { text: null, hidden: true } });
+  });
+
   it("saves only what differs from the defaults", () => {
     expect(
       normalizeContentForSave({
